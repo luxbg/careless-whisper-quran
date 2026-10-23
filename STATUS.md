@@ -1,0 +1,36 @@
+# Status — 2026-10-23 ~20:45 UTC
+
+## Running now (Vast instance 57399196, RTX 4090 24 GB, Quebec, on-demand $0.634/h)
+- SSH: `ssh -p 42953 -i ~/.ssh/vastai_quran root@142.112.39.215` (wrapper used by Claude: scratchpad `box.sh`)
+- tmux `final`: 300-clip streaming eval of pilot ckpt with rollback 8 + cap 8 (`runs/grid/full_lb8_mt8.json`),
+  plus 100-clip cap checks `lb8_mt5`, `lb8_mt12` → `runs/final.log`.
+- tmux `full`: `vast/full.sh final` — waits for `final` to end, then: rm pilot train manifests, `prep.sh full`
+  (all shards already in HF cache, no download), `hf_sync.sh`, `train.sh full` (2 epochs, ~27.9k steps, ~29 h),
+  `eval.sh full` (300/600 ms, `--look-back 8 --max-tokens 8`). Log `runs/full.log`. Est. ~$20; credit was $25.95.
+- HF: private repo `Luxbg/quran-turbo-streaming-lora` (pilot ckpts, logs, eval JSON; full run syncs every 10 min).
+- Box is logged into HF by the user (token pasted in chat — user should rotate it after the run).
+
+## Pilot results (22,425 clips, 1 epoch, bs 12, 2.1 h)
+- Validation (teacher-forced, 300 ms mask) CER 4.31 → 2.90 → 2.47 → **2.15%**, WER 14.3%.
+- First streaming eval (300 test clips, upstream decode): 300 ms CER 9.3% / lag median 0.12 s;
+  600 ms 7.5% / 0.28 s; 1000 ms 11.4% / 0.52 s. Untrained baseline garbage.
+- Causes found: decoder repeated phrases (only last 2 tokens re-checked, up to 28 tokens appended per chunk),
+  30 s clips padded past window → context reset, lag metric compared words by position.
+- Fixed: 30 s cap, difflib-aligned lag, `n_tokens_look_back` guard, new `max_tokens_per_chunk`, `no_repeat_ngram`.
+- Decode grid (100 clips): best **rollback 8 + cap 8**: 300 ms CER 5.45% WER 16.8% lag med 0.14 s;
+  600 ms CER 4.99% WER 14.3% lag med 0.32 s. Cap 5 @600: CER 4.6% but lag 0.40 s (worse). Repeat filter
+  (nr12) helps less and blocks legit repeats (e.g. 4:113). 300-clip run at 150 clips: CER 4.8% @300 ms.
+- Go/no-go: lag passes (vs app 0.47 s); CER ~5% vs ~2% bar → full run projected model CER ~0.8–1.8%;
+  remaining gap is decoding.
+
+## Measured facts
+- EveryAyah train 829 h / 187,785 clips (≤30 s: 167,908); text = Tanzil simple; matched to assimilated for
+  FastConformer alignment (99.95%); FC emits last token on last frame → last-word end from energy.
+- 4090 training: bs4 2.0 clips/s 6.1 GB; bs12 3.2 clips/s 12.8 GB. Streaming compute 31–47 ms/chunk (PyTorch).
+- Prep: ~7.7 clips/s incl downloads; with token, pilot prep (all shards downloaded) ~15 min.
+
+## Known issues / later
+- `EVERYAYAH_DELETE_SHARDS` removes only the HF snapshot symlink, blobs stay (111 GB cache). User said fix later.
+- whisper.cpp has no causal-encoder/KV-cache streaming runtime yet (needed for the app).
+- No held-out-voice test yet: tarteel-ai/tlog (gated, user must accept terms) or app mistake fixtures.
+- Destroy the Vast instance when the full run + eval are done (stopped instances still bill disk).
