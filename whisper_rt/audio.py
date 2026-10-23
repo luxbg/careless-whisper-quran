@@ -6,7 +6,10 @@ from typing import Optional, Union
 
 import wave
 import torch
-import pyaudio
+try:
+    import pyaudio  # mic input only; training boxes don't need it
+except ImportError:
+    pyaudio = None
 import numpy as np
 import soundfile as sf
 import torch.nn.functional as F
@@ -32,7 +35,7 @@ class MyStream:
                  sample_rate: int = 16000, 
                  channels: int = 2, 
                  filename: str = None, 
-                 inp_dtype: any = pyaudio.paInt16, 
+                 inp_dtype: any = 8,  # pyaudio.paInt16 
                  simulate_stream: bool = False,
                  wav_file: str = None,
                  relay: bool = False,

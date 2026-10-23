@@ -21,4 +21,9 @@ ds_paths = {
         'test': f"{os.environ.get('HOME')}/path/to/datasets/libri_train_960_test.csv"  # used on evaluation.
     },
     # Add you entries below.
+    # quran/prepare_data.py output; PREPARED_DIR defaults to ./prepared
+    'EVERYAYAH-ALIGNED': {
+        split: os.path.join(os.environ.get('PREPARED_DIR', 'prepared'), f"{name}.tsv")
+        for split, name in [('train', 'train'), ('val', 'validation'), ('test', 'test')]
+    },
 }

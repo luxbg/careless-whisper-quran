@@ -49,6 +49,16 @@ class Config:
 
     use_from_ft_ckpt: bool = False
 
+    # quran fork
+    shared_encoder: bool = False
+    grad_checkpointing: bool = False
+    grad_clip: float = 1.0
+    precision: str = "32-true"
+    out_dir: str = "runs"
+    ckpt_every_n_steps: int = 500
+    val_check_interval: float = 1.0
+    limit_val_batches: float = 1.0
+
 def parse_cmdl():
     # parser
     parser = argparse.ArgumentParser(description="Training whisper models, using different configurations")
@@ -93,5 +103,17 @@ def parse_cmdl():
     parser.add_argument('--streaming_random', action="store_true", help="Train using random sample points, not sequentially!")
     parser.add_argument('--random_masking', action="store_true", help="Train using random masking.")
     parser.add_argument('--multilingual', action="store_true", help="Train using multilingual dataset, assuming lang field is available.")
+
+    # quran fork
+    parser.add_argument('--lang', type=str, help="Transcription language token", default="en")
+    parser.add_argument('--shared_encoder', action="store_true", help="With --random_masking: one encoder pass per batch, slice losses averaged into one optimizer step")
+    parser.add_argument('--grad_checkpointing', action="store_true", help="Recompute encoder blocks in backward to save memory")
+    parser.add_argument('--grad_clip', type=float, help="Gradient norm clip for --shared_encoder (0 = off)", default=1.0)
+    parser.add_argument('--precision', type=str, help="Lightning precision, e.g. bf16-mixed", default="32-true")
+    parser.add_argument('--out_dir', type=str, help="Root for logs and checkpoints", default="runs")
+    parser.add_argument('--ckpt_every_n_steps', type=int, help="Step checkpoint interval (last 2 kept + last.ckpt)", default=500)
+    parser.add_argument('--val_check_interval', type=float, help="Lightning val_check_interval (int = steps, float = epoch fraction)", default=1.0)
+    parser.add_argument('--limit_val_batches', type=float, help="Lightning limit_val_batches", default=1.0)
+    parser.add_argument('--logger', type=str, choices=["wandb", "csv"], help="wandb or a local CSV log", default="csv")
 
     return parser.parse_args()

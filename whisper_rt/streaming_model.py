@@ -2,6 +2,7 @@ import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import torch.utils.checkpoint
 
 from torch import Tensor
 from typing import Optional
@@ -146,6 +147,7 @@ class StreamingAudioEncoder(AudioEncoder):
 
         self.use_stream = False
         self.use_mask = False
+        self.grad_checkpointing = False
 
         # mask for training
         matrix_size = n_ctx
@@ -190,7 +192,10 @@ class StreamingAudioEncoder(AudioEncoder):
             chosen_mask = mask[..., :index[1], :index[1]] if isinstance(mask, Tensor) else self.mask if ((mask is not None) and (self.use_stream)) or ((mask is not None) and (self.use_mask)) else None
             # chosen_mask = mask[..., :index[1], :index[1]] if isinstance(mask, Tensor) else self.mask if (mask is not None) else None
             # print(f"{chosen_mask=}")
-            x = block(x, mask=chosen_mask, kv_cache=kv_cache)
+            if self.grad_checkpointing and self.training and kv_cache is None:
+                x = torch.utils.checkpoint.checkpoint(block, x, mask=chosen_mask, use_reentrant=False)
+            else:
+                x = block(x, mask=chosen_mask, kv_cache=kv_cache)
             
         x = self.ln_post(x)
 
@@ -290,7 +295,7 @@ class StreamingWhisper(Whisper):
         self.decoder_advisor = None
 
         self.decoding_task = None
-        self.spec_streamer = SpectrogramStream()
+        self.spec_streamer = SpectrogramStream(n_mels=self.dims.n_mels)
         
         self.use_ca_cache_hook = True # relevant only when ca_kv_cache is installed
 

@@ -19,3 +19,8 @@ run_tomer_repro.sh
 local_agreement_streaming_transcription.py
 .vscode/
 deploy_ckpts.txt
+# quran fork
+.venv*/
+models/
+runs*/
+prepared*/

@@ -12,29 +12,41 @@ from training_code.utils import Config
 from whisper_rt import StreamingWhisper
 from whisper_rt.audio import HOP_LENGTH
 from whisper_rt.normalizers import EnglishTextNormalizer
+
+
+def whitespace_normalizer(text: str) -> str:
+    # non-English: keep diacritics (tashkeel errors must count), only collapse spaces
+    return " ".join(text.split())
 from pytorch_lightning import LightningModule
 from torch.optim.lr_scheduler import LinearLR, ReduceLROnPlateau
 from training_code.collators import WhisperDataCollatorWithPadding, LoRAWhisperDataCollatorWithPadding
 from training_code.datasets_classes import TIMIT, WAVsDataset, AlignedTextGridDataset, AlignedTextGridDatasetLMDB
 
 class WhisperCustomModel(LightningModule):
-    def __init__(self, cfg:Config, model_name="tiny", lang="en", train_dataset: str = None, eval_dataset: str = None, task="transcribe") -> None:
+    def __init__(self, cfg:Config, model_name="tiny", lang="en", train_dataset: str = None, eval_dataset: str = None, task="transcribe", load_offline_model: bool = True) -> None:
             super().__init__()
             self.save_hyperparameters()
             self.task = task
             self.lang = lang
-            self.model = whisper_rt.load_model(model_name)
-            self.tokenizer: whisper_tokenizer = whisper_tokenizer.get_tokenizer(True, language=lang)
+            if load_offline_model:
+                self.model = whisper_rt.load_model(model_name)
+                self._make_tokenizer()
 
             self.loss_fn = nn.CrossEntropyLoss(ignore_index=-100)
             self.metrics_wer = evaluate.load("wer")
             self.metrics_cer = evaluate.load("cer")
 
-            self.params = self.model
+            self.params = self.model if load_offline_model else None
 
             self.cfg = cfg
             self.__train_dataset = train_dataset
             self.__eval_dataset = eval_dataset
+
+    def _make_tokenizer(self):
+        # num_languages from the model: large-v3/turbo have 100, the default 99 shifts every special token by one
+        self.tokenizer: whisper_tokenizer = whisper_tokenizer.get_tokenizer(
+            self.model.is_multilingual, num_languages=self.model.num_languages, language=self.lang, task=self.task
+        )
 
     def forward(self, x):
         return self.model(x)
@@ -143,7 +155,7 @@ class WhisperCustomModel(LightningModule):
 
 class LoRAStreamedWhisper(WhisperCustomModel):
     def __init__(self, cfg: Config, model_name="tiny", lang="en", train_dataset: str = None, eval_dataset: str = None, task="transcribe", rank=8, enc_emb_gran=15, enc_context=1, sim_stream=False, beam_size=None, use_kv_cache=False, use_ca_kv_cache=False, get_times=False, eval_script=False) -> None:
-        super().__init__(cfg, model_name, lang, train_dataset, eval_dataset, task)
+        super().__init__(cfg, model_name, lang, train_dataset, eval_dataset, task, load_offline_model=False)
 
         self.automatic_optimization = not cfg.streaming_train
 
@@ -164,8 +176,12 @@ class LoRAStreamedWhisper(WhisperCustomModel):
             if "lora" not in n:
                 p.requires_grad = False
 
-        self.normalizer = EnglishTextNormalizer()
+        self._make_tokenizer()
+        self.normalizer = EnglishTextNormalizer() if lang == "en" else whitespace_normalizer
         self.model.encoder._use_mask(True)
+        self.model.encoder.grad_checkpointing = cfg.grad_checkpointing
+        # checkpoints hold only the LoRA weights (see on_save_checkpoint); the frozen base comes from --size
+        self.strict_loading = False
 
         self.model_name = model_name
         self.rank = self.model.rank
@@ -190,6 +206,16 @@ class LoRAStreamedWhisper(WhisperCustomModel):
         self.last_out = None
         self.__train_dataset = train_dataset
         self.__eval_dataset = eval_dataset
+
+    def _decode_text(self, tokens: Tensor) -> str:
+        # text tokens up to the first <|endoftext|>; drops -100 padding and the sot/lang/task prefix
+        ids = []
+        for t in tokens.tolist():
+            if t == self.tokenizer.eot:
+                break
+            if 0 <= t < self.tokenizer.eot:
+                ids.append(t)
+        return self.normalizer(self.tokenizer.decode(ids))
 
     def _calc_labels(self, labels: Tensor, endpoints: Tensor, index: int, out: Tensor = None):
         if self.cfg.self_supervision and out is not None:
@@ -328,6 +354,39 @@ class LoRAStreamedWhisper(WhisperCustomModel):
         
         return out, loss
 
+    def _forward_step_stream_shared(self, batch, step):
+        """Random-mask streaming step with one encoder pass. Under the block-causal
+        mask, frames before a block boundary never attend past it, so the full
+        pass's features[:, :i] equal a pass over the prefix ending at i (up to the
+        conv frontend's one-mel-frame lookahead at the cut). Upstream re-runs the
+        whole encoder per slice and steps the optimizer per slice; here the slice
+        losses are averaged into one step: ~num_slices x less encoder compute."""
+        input_ids = batch["input_ids"]
+        labels = batch["labels"].long()
+        dec_input_ids = batch["dec_input_ids"].long()
+        endpoints = batch["endpoints"]
+
+        sample_points, mask_value = self._get_sample_points_random_mask(endpoints)
+        mask_value = mask_value.to(input_ids.device)
+        last = sample_points[-1]
+        audio_features = self.model.encoder(input_ids[..., :last * 2], index=[0, last], mask=mask_value)
+
+        losses = []
+        for i in sample_points:
+            out = self.model.decoder(dec_input_ids, audio_features[:, :i], dump_type="None")
+            frame_labels = self._calc_labels(labels, endpoints, i)
+            losses.append(self.loss_fn(out.view(-1, out.size(-1)), frame_labels.view(-1)))
+        loss = torch.stack(losses).mean()
+
+        if step == "train":
+            optimizer = self.optimizers()
+            optimizer.zero_grad()
+            self.manual_backward(loss)
+            if self.cfg.grad_clip:
+                self.clip_gradients(optimizer, gradient_clip_val=self.cfg.grad_clip, gradient_clip_algorithm="norm")
+            optimizer.step()
+        return loss
+
     def _forward_step(self, batch, step):
         input_ids = batch["input_ids"]
         labels = batch["labels"].long()
@@ -346,7 +405,9 @@ class LoRAStreamedWhisper(WhisperCustomModel):
         return out, loss
 
     def training_step(self, batch, batch_id):
-        if self.full_stream:
+        if self.full_stream and self.cfg.shared_encoder and self.cfg.random_masking:
+            loss = self._forward_step_stream_shared(batch, "train")
+        elif self.full_stream:
             loss = self._forward_step_stream(batch, "train")
         else:
             loss = self._forward_step(batch, "train")
@@ -357,10 +418,14 @@ class LoRAStreamedWhisper(WhisperCustomModel):
 
     def validation_step(self, batch, batch_id):
         out, loss = self._forward_step(batch, "val")
-        wer = self.calc_wer_val(out, batch["labels"])
+        preds = [self._decode_text(o) for o in torch.argmax(out, dim=-1)]
+        refs = [self._decode_text(l) for l in batch["labels"]]
+        wer = self.metrics_wer.compute(references=refs, predictions=preds)
+        cer = self.metrics_cer.compute(references=refs, predictions=preds)
 
         self.log("val/loss", loss, on_step=True, prog_bar=True, logger=True, sync_dist=True)
         self.log("val/wer", wer, on_step=True, prog_bar=True, logger=True, sync_dist=True)
+        self.log("val/cer", cer, on_step=True, prog_bar=True, logger=True, sync_dist=True)
 
         return {
             "wer": wer,
@@ -392,9 +457,9 @@ class LoRAStreamedWhisper(WhisperCustomModel):
         print(f"Stream simulation mode: {self.simulate_stream}")
         
         if self.full_stream and not self.cfg.self_supervision:
-            return AlignedTextGridDatasetLMDB(ds_path=ds_path, lmdb_paths=self.lmdb_paths, get_streamed_mel=True, gran=self.enc_emb_gran, extra_gran_blocks=self.enc_context, n_mels=self.model.dims.n_mels, multilingual=self.cfg.multilingual)
+            return AlignedTextGridDatasetLMDB(ds_path=ds_path, lmdb_paths=self.lmdb_paths, tokenizer=self.tokenizer, get_streamed_mel=True, gran=self.enc_emb_gran, extra_gran_blocks=self.enc_context, n_mels=self.model.dims.n_mels, multilingual=self.cfg.multilingual)
         
-        return WAVsDataset(ds_path=ds_path, get_streamed_mel=self.simulate_stream)
+        return WAVsDataset(ds_path=ds_path, tokenizer=self.tokenizer, get_streamed_mel=self.simulate_stream)
     
     def configure_optimizers(self):
         model = self.model
@@ -438,3 +503,7 @@ class LoRAStreamedWhisper(WhisperCustomModel):
 
     def on_save_checkpoint(self, checkpoint):
         checkpoint["dims"] = self.model.dims.__dict__
+        # base weights are frozen and reloaded from --size: keep checkpoints ~LoRA-sized (MBs, not 3 GB)
+        checkpoint["state_dict"] = {k: v for k, v in checkpoint["state_dict"].items() if "lora" in k}
+        checkpoint["cfg"] = {"gran": self.enc_emb_gran, "rank": self.rank, "extra_gran_blocks": self.enc_context,
+                             "base_model": self.model_name, "random_masking": self.cfg.random_masking, "lang": self.lang}

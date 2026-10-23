@@ -3,10 +3,13 @@ import os
 import torch
 import faulthandler, sys
 from pathlib import Path
-from ds_dict_private import ds_paths
+try:
+    from ds_dict_private import ds_paths
+except ImportError:
+    from ds_dict import ds_paths
 from whisper_module import LoRAStreamedWhisper
 from training_code.utils import Config, parse_cmdl
-from pytorch_lightning.loggers import  WandbLogger
+from pytorch_lightning.loggers import  CSVLogger, WandbLogger
 from pytorch_lightning import Trainer, seed_everything
 from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint, EarlyStopping
 
@@ -20,8 +23,6 @@ DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 seed_everything(SEED, workers=True)
 torch.set_float32_matmul_precision("high")
 
-logs_root = "/mlspeech/data/tomer/streaming_whisper/models/logs"
-ckpt_root = "/mlspeech/data/tomer/streaming_whisper/models/ckpts"
 
 whisper_lrs: dict[str, float] = {'tiny': 1.5e-3, 'base': 1e-3, 'small': 5e-4, 'medium': 2.5e-4, 'large': 1.75e-4, 'large-v2': 2e-4}
 
@@ -31,14 +32,13 @@ project_names = {
 
 def train_model(log_output_dir, check_output_dir, model_name, train_set, val_set, train_name, project_name, cfg: Config) -> None:
 
-    Path(log_output_dir).mkdir(exist_ok=True)
-    Path(check_output_dir).mkdir(exist_ok=True)
+    Path(log_output_dir).mkdir(parents=True, exist_ok=True)
+    Path(check_output_dir).mkdir(parents=True, exist_ok=True)
 
-    wandblogger = WandbLogger(
-        save_dir=log_output_dir,
-        name=train_name,
-        project=project_names[project_name]
-    )
+    if cfg.logger == "wandb":
+        logger = WandbLogger(save_dir=log_output_dir, name=train_name, project=project_names[project_name])
+    else:
+        logger = CSVLogger(save_dir=log_output_dir, name=train_name)
 
     checkpoint_callback = ModelCheckpoint(
         dirpath=f"{check_output_dir}/checkpoint",
@@ -48,14 +48,19 @@ def train_model(log_output_dir, check_output_dir, model_name, train_set, val_set
         every_n_epochs=1
     )
 
+    # Frequent step checkpoints so a preempted/rebooted box loses minutes, not hours.
+    # Written to a temp file and renamed by Lightning; last.ckpt is what --ckpt auto resumes.
     steps_ckpt_callback = ModelCheckpoint(
         dirpath=f"{check_output_dir}/steps_checkpoint",
         filename="steps-checkpoint-{step:09d}",
-        save_top_k=-1, # Save all
-        every_n_train_steps=500
+        save_top_k=2,
+        monitor="step",
+        mode="max",
+        save_last=True,
+        every_n_train_steps=cfg.ckpt_every_n_steps
     )
 
-    callback_list = [checkpoint_callback, LearningRateMonitor(logging_interval="epoch")]
+    callback_list = [checkpoint_callback, steps_ckpt_callback, LearningRateMonitor(logging_interval="epoch")]
     
     if cfg.early_stop:
         early_stop_callback = EarlyStopping(
@@ -74,18 +79,25 @@ def train_model(log_output_dir, check_output_dir, model_name, train_set, val_set
         accelerator=DEVICE,
         max_epochs=cfg.num_train_epochs,
         callbacks=callback_list,
-        logger=wandblogger if not cfg.no_logger else False,
+        logger=logger if not cfg.no_logger else False,
         deterministic=True,
         num_sanity_val_steps=1,
         strategy=cfg.strategy,
         fast_dev_run=cfg.fast_dev_run,
+        precision=cfg.precision,
+        val_check_interval=cfg.val_check_interval,
+        limit_val_batches=cfg.limit_val_batches,
         # devices=8
         # precision="16"
         # accumulate_grad_batches=cfg.gradient_accumulation_steps,
     )
 
-    if cfg.ckpt is None: trainer.fit(model)
-    else: trainer.fit(model, ckpt_path=cfg.ckpt)
+    ckpt = cfg.ckpt
+    if ckpt == "auto":
+        last = Path(check_output_dir) / "steps_checkpoint" / "last.ckpt"
+        ckpt = str(last) if last.exists() else None
+        print(f"resume: {ckpt or 'none, starting fresh'}")
+    trainer.fit(model, ckpt_path=ckpt)
 
 
 if __name__ == "__main__":
@@ -130,8 +142,18 @@ if __name__ == "__main__":
         lmdb=args.lmdb,
         self_supervision=args.self_supervision,
         slices_num=args.num_slices,
-        random_masking=args.random_masking
+        random_masking=args.random_masking,
+        lang=args.lang,
+        shared_encoder=args.shared_encoder,
+        grad_checkpointing=args.grad_checkpointing,
+        grad_clip=args.grad_clip,
+        precision=args.precision,
+        out_dir=args.out_dir,
+        ckpt_every_n_steps=args.ckpt_every_n_steps,
+        val_check_interval=int(args.val_check_interval) if args.val_check_interval > 1 else args.val_check_interval,
+        limit_val_batches=int(args.limit_val_batches) if args.limit_val_batches > 1 else args.limit_val_batches,
     )
+    cfg.logger = args.logger
 
     if args.lmdb:
         # Set lmdb paths for datasets
@@ -149,13 +171,13 @@ if __name__ == "__main__":
         cfg.name += f"_random-masking{cfg.slices_num}"
 
     if cfg.lora and cfg.streaming_train:
-        dir_name = f"LoRA_streamed_whisper_{cfg.size}_{'-'.join(cfg.dataset)}_{effective_bsize}_{cfg.name}{lr_addition}_r{cfg.rank}_g{cfg.gran}_eg{cfg.extra_gran_blocks}_top{cfg.top_k}_full-stream{cfg.streaming_train}_random-order{cfg.streaming_random}_fraction{cfg.streaming_fraction}"
+        dir_name = f"LoRA_streamed_whisper_{Path(cfg.size).stem}_{'-'.join(cfg.dataset)}_{effective_bsize}_{cfg.name}{lr_addition}_r{cfg.rank}_g{cfg.gran}_eg{cfg.extra_gran_blocks}_top{cfg.top_k}_full-stream{cfg.streaming_train}_random-order{cfg.streaming_random}_fraction{cfg.streaming_fraction}"
         project_name = "lora"
     
     # Run trainer
     train_model(
-        log_output_dir=os.path.join(logs_root, dir_name),
-        check_output_dir=os.path.join(ckpt_root, dir_name),
+        log_output_dir=os.path.join(cfg.out_dir, "logs", dir_name),
+        check_output_dir=os.path.join(cfg.out_dir, "ckpts", dir_name),
         model_name=args.size,
         train_set=[ds_paths[key]['train'] for key in args.dataset],
         val_set=[ds_paths[key]['val'] for key in args.dataset],
