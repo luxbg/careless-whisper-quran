@@ -491,7 +491,9 @@ class StreamingDecoder(TokenDecoder):
         if not check_tokens:
             return stable, tokens
 
-        examine_tokens_indices = range(tokens.shape[1] + self.check_token_index, tokens.shape[1] - 1)
+        # never look back into the sot/lang/task/notimestamps prefix (positions < 3): with look-back > 2
+        # the window used to start before the first text token and index out of bounds
+        examine_tokens_indices = range(max(tokens.shape[1] + self.check_token_index, 3), tokens.shape[1] - 1)
         for i in examine_tokens_indices:
             
             token_index = i + 1
