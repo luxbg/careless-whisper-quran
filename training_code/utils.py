@@ -58,6 +58,9 @@ class Config:
     ckpt_every_n_steps: int = 500
     val_check_interval: float = 1.0
     limit_val_batches: float = 1.0
+    max_steps: int = -1
+    benchmark: int = 0
+    usd_per_hour: float = 0.0
 
 def parse_cmdl():
     # parser
@@ -114,6 +117,9 @@ def parse_cmdl():
     parser.add_argument('--ckpt_every_n_steps', type=int, help="Step checkpoint interval (last 2 kept + last.ckpt)", default=500)
     parser.add_argument('--val_check_interval', type=float, help="Lightning val_check_interval (int = steps, float = epoch fraction)", default=1.0)
     parser.add_argument('--limit_val_batches', type=float, help="Lightning limit_val_batches", default=1.0)
+    parser.add_argument('--max_steps', type=int, help="Stop after this many optimizer steps (-1 = epochs decide)", default=-1)
+    parser.add_argument('--benchmark', type=int, help="Time N training steps (no val/ckpts) and project the full run", default=0)
+    parser.add_argument('--usd_per_hour', type=float, help="GPU price for the --benchmark cost projection", default=0.0)
     parser.add_argument('--logger', type=str, choices=["wandb", "csv"], help="wandb or a local CSV log", default="csv")
 
     return parser.parse_args()

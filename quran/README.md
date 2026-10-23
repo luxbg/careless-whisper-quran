@@ -45,3 +45,16 @@ CarelessWhisper (causal streaming Whisper, arXiv 2508.12301) adapted to
   (99.95% of ≤30 s clips match, word counts identical; the rest are skipped).
 - The model emits every clip's final token on the last frame, even after seconds of silence. The last
   word's end is taken from audio energy (last 80 ms frame above 10% of peak RMS) instead.
+
+## Evaluation, export, checks
+
+- `python -m quran.eval_streaming --base models/quran-turbo.pt --lora <ckpt> --tsv prepared/test.tsv --chunk-ms 300 600`
+  streams clips chunk by chunk; reports WER/CER and per-word stable/first commit lag vs aligned word ends.
+  Loop validated with upstream's released English RCS model on `tests/jfk.wav` (exact transcript at 300/600 ms).
+- `python -m quran.export --base … --lora … --out … [--check]` folds LoRA into plain weights
+  (checked: max logit diff 4e-5 vs LoRA model). Streams only with the block-causal mask + encoder KV cache.
+- `python -m quran.listen_alignment --tsv prepared/validation.tsv --out prepared/listen.html`: word buttons
+  to check alignment by ear.
+- `train.py --benchmark N --usd_per_hour X` times N steps and projects run time/cost.
+- Vast.ai runbook: `vast/README.md`.
+- Don't run turbo fp32 jobs in parallel on an 18 GB Mac (each ~3–6 GB).

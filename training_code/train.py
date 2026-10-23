@@ -8,6 +8,7 @@ try:
 except ImportError:
     from ds_dict import ds_paths
 from whisper_module import LoRAStreamedWhisper
+from benchmark import StepTimer
 from training_code.utils import Config, parse_cmdl
 from pytorch_lightning.loggers import  CSVLogger, WandbLogger
 from pytorch_lightning import Trainer, seed_everything
@@ -71,6 +72,10 @@ def train_model(log_output_dir, check_output_dir, model_name, train_set, val_set
         )
         callback_list.append(early_stop_callback)
 
+    if cfg.benchmark:
+        callback_list = [StepTimer(warmup=min(5, cfg.benchmark // 3), batch_size=cfg.batch_size, train_tsvs=train_set,
+                                   epochs=cfg.num_train_epochs, usd_per_hour=cfg.usd_per_hour)]
+
     # Model mux
     if cfg.lora and cfg.streaming_train:
         model = LoRAStreamedWhisper(cfg, model_name, cfg.lang, train_set, val_set, rank=cfg.rank, enc_emb_gran=cfg.gran, enc_context=cfg.extra_gran_blocks, sim_stream=cfg.sim_stream)
@@ -78,21 +83,24 @@ def train_model(log_output_dir, check_output_dir, model_name, train_set, val_set
     trainer = Trainer(
         accelerator=DEVICE,
         max_epochs=cfg.num_train_epochs,
+        max_steps=cfg.benchmark or cfg.max_steps,
+        log_every_n_steps=10,
         callbacks=callback_list,
-        logger=logger if not cfg.no_logger else False,
+        logger=logger if not (cfg.no_logger or cfg.benchmark) else False,
+        enable_checkpointing=not cfg.benchmark,
         deterministic=True,
-        num_sanity_val_steps=1,
+        num_sanity_val_steps=0 if cfg.benchmark else 1,
         strategy=cfg.strategy,
         fast_dev_run=cfg.fast_dev_run,
         precision=cfg.precision,
         val_check_interval=cfg.val_check_interval,
-        limit_val_batches=cfg.limit_val_batches,
+        limit_val_batches=0 if cfg.benchmark else cfg.limit_val_batches,
         # devices=8
         # precision="16"
         # accumulate_grad_batches=cfg.gradient_accumulation_steps,
     )
 
-    ckpt = cfg.ckpt
+    ckpt = None if cfg.benchmark else cfg.ckpt
     if ckpt == "auto":
         last = Path(check_output_dir) / "steps_checkpoint" / "last.ckpt"
         ckpt = str(last) if last.exists() else None
@@ -152,6 +160,9 @@ if __name__ == "__main__":
         ckpt_every_n_steps=args.ckpt_every_n_steps,
         val_check_interval=int(args.val_check_interval) if args.val_check_interval > 1 else args.val_check_interval,
         limit_val_batches=int(args.limit_val_batches) if args.limit_val_batches > 1 else args.limit_val_batches,
+        max_steps=args.max_steps,
+        benchmark=args.benchmark,
+        usd_per_hour=args.usd_per_hour,
     )
     cfg.logger = args.logger
 

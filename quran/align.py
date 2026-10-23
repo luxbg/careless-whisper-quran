@@ -124,7 +124,11 @@ class FastConformerAligner:
         opts.intra_op_num_threads = threads
         opts.inter_op_num_threads = 1
         providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if device == "cuda" else ["CPUExecutionProvider"]
+        if device == "cuda" and hasattr(ort, "preload_dlls"):
+            ort.preload_dlls()  # use the CUDA/cuDNN wheels torch already installed
         self.session = ort.InferenceSession(str(Path(model_dir) / "model.onnx"), sess_options=opts, providers=providers)
+        if device == "cuda" and "CUDAExecutionProvider" not in self.session.get_providers():
+            raise RuntimeError(f"onnxruntime fell back to {self.session.get_providers()}; check onnxruntime-gpu/CUDA libs")
         self.sp = spm.SentencePieceProcessor(model_file=str(Path(model_dir) / "tokenizer.model"))
 
     def log_probs(self, audio: np.ndarray) -> np.ndarray:

@@ -451,7 +451,10 @@ class LoRAStreamedWhisper(WhisperCustomModel):
 
     def on_train_epoch_end(self):        
         model_sched = self.lr_schedulers()
-        model_sched.step(self.trainer.callback_metrics["val/loss"])
+        metrics = self.trainer.callback_metrics
+        val_loss = metrics.get("val/loss", metrics.get("val/loss_epoch"))
+        if val_loss is not None:  # absent when max_steps ends the run before a validation pass
+            model_sched.step(val_loss)
 
     def get_dataset(self, ds_path, split):
         print(f"Stream simulation mode: {self.simulate_stream}")
