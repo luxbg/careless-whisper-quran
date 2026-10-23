@@ -74,6 +74,8 @@ class DecodingOptions:
     stream_decode: bool = True
     tokens_per_frame: int = 2
     n_tokens_look_back: int = 2
+    max_tokens_per_chunk: int = 0  # 0 = upstream behaviour (up to sample_len // 8 new tokens per chunk)
+    no_repeat_ngram: int = 0  # 0 = off; else ban tokens completing an n-gram (in tokens) already in the hypothesis
     streaming_timestamps: bool = True
     wait_for_all: bool = False
     force_first_tokens_timestamps: bool = False
@@ -808,6 +810,32 @@ class SuppressTokens(LogitFilter):
         logits[..., self.suppress_tokens] = -np.inf
 
 
+class NoRepeatNGram(LogitFilter):
+    """Ban any token that would complete an n-gram already present in the hypothesis,
+    at every position (the streaming stability check compares earlier positions too,
+    so filtering only the last one would make it flush what the filter chose)."""
+    def __init__(self, n: int, sample_begin: int):
+        self.n = n
+        self.sample_begin = sample_begin
+
+    def apply(self, logits: Tensor, tokens: Tensor):
+        if logits.dim() != 3:
+            return
+        n = self.n
+        for b in range(tokens.shape[0]):
+            seq = tokens[b].tolist()
+            seen = {}
+            for j in range(min(len(seq), logits.shape[1])):
+                # logits[:, j] predicts seq[j + 1]; context is seq[j - n + 2 .. j]
+                if j >= self.sample_begin + n - 2:
+                    banned = seen.get(tuple(seq[j - n + 2:j + 1]))
+                    if banned:
+                        logits[b, j, list(banned)] = -np.inf
+                if j + 1 < len(seq) and j + 1 >= self.sample_begin + n - 1:
+                    key = tuple(seq[j - n + 2:j + 1])
+                    seen.setdefault(key, set()).add(seq[j + 1])
+
+
 class DecodingTask:
     inference: Inference
     sequence_ranker: SequenceRanker
@@ -883,6 +911,8 @@ class DecodingTask:
             self.logit_filters.append(SuppressBlank(self.tokenizer, self.sample_begin))
         if self.options.suppress_tokens:
             self.logit_filters.append(SuppressTokens(self._get_suppress_tokens()))
+        if self.options.no_repeat_ngram:
+            self.logit_filters.append(NoRepeatNGram(self.options.no_repeat_ngram, self.sample_begin))
         
         self.mel = None
         self.index = 0
@@ -1069,7 +1099,10 @@ class DecodingTask:
         # print(f"{audio_features.shape=}")
 
         try:
-            for i in range(self.sample_len // 8):
+            n_steps = self.sample_len // 8
+            if self.options.max_tokens_per_chunk:  # each step appends at most one token; step 0 also re-checks stability
+                n_steps = min(n_steps, self.options.max_tokens_per_chunk + 1)
+            for i in range(n_steps):
 
                 if self.tokens.shape[-1] > self.n_ctx: break 
 
