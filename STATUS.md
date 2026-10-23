@@ -30,7 +30,7 @@
 - Prep: ~7.7 clips/s incl downloads; with token, pilot prep (all shards downloaded) ~15 min.
 
 ## Known issues / later
-- `EVERYAYAH_DELETE_SHARDS` removes only the HF snapshot symlink, blobs stay (111 GB cache). User said fix later.
+- HF cache: fixed — `EVERYAYAH_DELETE_SHARDS` now deletes the blob; `vast/clean_hf_cache.sh` runs after prep (tmux `cleanup` on box watches full.log).
 - whisper.cpp has no causal-encoder/KV-cache streaming runtime yet (needed for the app).
 - No held-out-voice test yet: tarteel-ai/tlog (gated, user must accept terms) or app mistake fixtures.
 - Destroy the Vast instance when the full run + eval are done (stopped instances still bill disk).

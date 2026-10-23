@@ -13,6 +13,7 @@ echo "FULL_START $(date -u)"
 echo full > runs/MODE
 rm -f "$PREPARED_DIR"/train/manifest-*.tsv "$PREPARED_DIR"/train.tsv
 bash vast/prep.sh full && echo "PREP_DONE $(date -u)" || { echo "FULL_EXIT prep failed $(date -u)"; exit 1; }
+bash vast/clean_hf_cache.sh
 bash vast/hf_sync.sh
 NO_TMUX=1 bash vast/train.sh full && echo "TRAIN_DONE $(date -u)" || { echo "FULL_EXIT train failed $(date -u)"; exit 1; }
 PYTHONUNBUFFERED=1 bash vast/eval.sh full && echo "EVAL_DONE $(date -u)"

@@ -113,7 +113,10 @@ def _process_shard(job):
         csv.writer(f, delimiter="\t").writerows(rows)
     os.replace(tmp, manifest)
     if os.environ.get("EVERYAYAH_DELETE_SHARDS") == "1":
-        os.remove(local)  # keep disk use bounded on the training box
+        # keep disk use bounded on the training box: `local` is a snapshot symlink, the data is its target
+        target = os.path.realpath(local)
+        os.remove(local)
+        os.remove(target)
     return shard_no, f"{len(rows)} clips, {len(skipped)} skipped"
 
 
