@@ -17,5 +17,7 @@ echo "PREP $(( $(date +%s) - start )) s for $(($(wc -l < "$BENCH_DIR/train.tsv")
 for spec in "1 24000" "2 167800"; do
   set -- $spec
   BENCH_PROJECT_CLIPS=$2 PREPARED_DIR=$BENCH_DIR "$PY" training_code/train.py "${TRAIN_ARGS[@]}" --name bench --epochs "$1" \
-    --benchmark 60 --usd_per_hour "${USD_PER_HOUR:-0}" 2>&1 | grep BENCHMARK
+    --benchmark 60 --usd_per_hour "${USD_PER_HOUR:-0}" > "$ROOT/runs/bench-train-$1ep.log" 2>&1 \
+    || { echo "training benchmark failed:"; grep -E "Error|Traceback" "$ROOT/runs/bench-train-$1ep.log" | tail -5; }
+  grep BENCHMARK "$ROOT/runs/bench-train-$1ep.log"
 done

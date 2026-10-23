@@ -4,4 +4,4 @@
 set -euo pipefail
 PORT=$1 HOST=$2
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-rsync -az --info=progress2 -e "ssh -p $PORT" root@"$HOST":/workspace/careless-whisper-quran/runs/ "$REPO"/runs/
+rsync -az -e "ssh -p $PORT -i ${SSH_KEY:-$HOME/.ssh/vastai_quran}" root@"$HOST":/workspace/careless-whisper-quran/runs/ "$REPO"/runs/

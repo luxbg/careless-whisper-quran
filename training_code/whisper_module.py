@@ -371,17 +371,27 @@ class LoRAStreamedWhisper(WhisperCustomModel):
         last = sample_points[-1]
         audio_features = self.model.encoder(input_ids[..., :last * 2], index=[0, last], mask=mask_value)
 
-        losses = []
-        for i in sample_points:
-            out = self.model.decoder(dec_input_ids, audio_features[:, :i], dump_type="None")
-            frame_labels = self._calc_labels(labels, endpoints, i)
-            losses.append(self.loss_fn(out.view(-1, out.size(-1)), frame_labels.view(-1)))
-        loss = torch.stack(losses).mean()
-
-        if step == "train":
+        # Backward each slice's decoder pass right away (its vocab-sized logits are the memory hog:
+        # 30 slices x batch x tokens x 51,866 held at once OOMed a 24 GB card), collecting the
+        # gradient on a detached copy of the encoder output, then push that through the encoder once.
+        # Same gradients as backward on the mean loss.
+        train = step == "train"
+        if train:
             optimizer = self.optimizers()
             optimizer.zero_grad()
-            self.manual_backward(loss)
+        feats = audio_features.detach().requires_grad_(train)
+        loss = torch.zeros((), device=input_ids.device)
+        for i in sample_points:
+            out = self.model.decoder(dec_input_ids, feats[:, :i], dump_type="None")
+            frame_labels = self._calc_labels(labels, endpoints, i)
+            slice_loss = self.loss_fn(out.view(-1, out.size(-1)), frame_labels.view(-1)) / len(sample_points)
+            if train:
+                self.manual_backward(slice_loss)
+            loss = loss + slice_loss.detach()
+            del out
+
+        if train:
+            audio_features.backward(feats.grad)
             if self.cfg.grad_clip:
                 self.clip_gradients(optimizer, gradient_clip_val=self.cfg.grad_clip, gradient_clip_algorithm="norm")
             optimizer.step()

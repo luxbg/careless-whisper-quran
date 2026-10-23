@@ -124,8 +124,13 @@ class FastConformerAligner:
         opts.intra_op_num_threads = threads
         opts.inter_op_num_threads = 1
         providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if device == "cuda" else ["CPUExecutionProvider"]
-        if device == "cuda" and hasattr(ort, "preload_dlls"):
-            ort.preload_dlls()  # use the CUDA/cuDNN wheels torch already installed
+        if device == "cuda":
+            # Load torch's CUDA/cuDNN libs into the process first: on Vast's pytorch images they live in
+            # the image's site-packages, where onnxruntime's own search (and preload_dlls) can't see them.
+            import torch
+            torch.zeros(1, device="cuda")
+            if hasattr(ort, "preload_dlls"):
+                ort.preload_dlls()
         self.session = ort.InferenceSession(str(Path(model_dir) / "model.onnx"), sess_options=opts, providers=providers)
         if device == "cuda" and "CUDAExecutionProvider" not in self.session.get_providers():
             raise RuntimeError(f"onnxruntime fell back to {self.session.get_providers()}; check onnxruntime-gpu/CUDA libs")

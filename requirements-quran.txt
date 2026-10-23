@@ -22,4 +22,4 @@ librosa
 pyarrow
 sentencepiece
 kaldi-native-fbank
-onnxruntime-gpu
+onnxruntime-gpu==1.23.2  # last CUDA 12 build; 1.24+ need CUDA 13 libs, the pytorch images ship 12.x
