@@ -24,3 +24,4 @@ deploy_ckpts.txt
 models/
 runs*/
 prepared*/
+mac_test/

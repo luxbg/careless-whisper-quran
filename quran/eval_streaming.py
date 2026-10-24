@@ -34,6 +34,13 @@ LOOKAHEAD_SAMPLES = 40 + 320  # MyStream's mel padding + 20 ms buffer on the fir
 MAX_SAMPLES = 30 * SAMPLE_RATE - 2 * 160  # stay under DecodingOptions.maximal_seconds_context (3000 mel frames)
 
 
+def sync(device: str):
+    if device == "cuda":
+        torch.cuda.synchronize()
+    elif device == "mps":
+        torch.mps.synchronize()
+
+
 def stream_clip(model, audio: np.ndarray, chunk_ms: int, extra_blocks: int, beam: int, device: str,
                 look_back: int = 2, max_tokens: int = 0, no_repeat: int = 0):
     """[(audio_time_s, compute_s, text)] after each chunk."""
@@ -54,13 +61,11 @@ def stream_clip(model, audio: np.ndarray, chunk_ms: int, extra_blocks: int, beam
     for i in range(len(wav) // chunk):
         lo = 0 if i == 0 else i * chunk + LOOKAHEAD_SAMPLES
         frame = wav[lo:(i + 1) * chunk + LOOKAHEAD_SAMPLES]
-        if device == "cuda":
-            torch.cuda.synchronize()
+        sync(device)
         t0 = time.perf_counter()
         mel = spec.calc_mel_with_new_frame(torch.from_numpy(frame).to(device))
         result = model.decode(mel.squeeze(0), options)
-        if device == "cuda":
-            torch.cuda.synchronize()
+        sync(device)
         steps.append(((i + 1) * chunk / SAMPLE_RATE, time.perf_counter() - t0, result.text.strip()))
     return steps
 

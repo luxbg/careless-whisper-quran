@@ -34,3 +34,4 @@
 - whisper.cpp has no causal-encoder/KV-cache streaming runtime yet (needed for the app).
 - No held-out-voice test yet: tarteel-ai/tlog (gated, user must accept terms) or app mistake fixtures.
 - Destroy the Vast instance when the full run + eval are done (stopped instances still bill disk).
+- Decoder TODO (after full run): end-of-stream truncation — last word(s) of long ayat cut (e.g. «لَعَلَّه»); keep decoding final chunk until EOT. Mac MPS PyTorch: ~205 ms/300 ms chunk (RTF 0.8), step-15k ckpt CER 2.8% on 20 clips (`mac_test/`).
