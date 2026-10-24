@@ -72,6 +72,31 @@ def stream_clip(model, audio: np.ndarray, chunk_ms: int, extra_blocks: int, beam
     return steps
 
 
+def collapse_restarts(hyp: str, ref: str, min_words: int = 2):
+    """Drop the first copy of an immediately repeated span of >= min_words words when the
+    reference doesn't have that repeat. Reciters stop and restart a few words back; the
+    reference is the ayah text, which has no repeat, so a correct transcript was scored as
+    insertions. Returns (text, number of spans dropped)."""
+    h, padded_ref = hyp.split(), f" {ref} "
+    dropped, i = 0, 0
+    while i < len(h):
+        for k in range((len(h) - i) // 2, min_words - 1, -1):
+            if h[i:i + k] == h[i + k:i + 2 * k] and f" {' '.join(h[i:i + 2 * k])} " not in padded_ref:
+                del h[i:i + k]
+                dropped += 1
+                break
+        else:
+            i += 1
+    return " ".join(h), dropped
+
+
+def restart_tolerant(refs, hyps):
+    collapsed = [collapse_restarts(h, r) for r, h in zip(refs, hyps)]
+    hyps_c = [c[0] for c in collapsed]
+    return {"wer": round(jiwer.wer(refs, hyps_c), 4), "cer": round(jiwer.cer(refs, hyps_c), 4),
+            "clips_with_restarts": sum(c[1] > 0 for c in collapsed)}
+
+
 def matched_ref_words(ref_words, hyp_words):
     """Indices of reference words that an edit-distance alignment pairs with an identical
     hypothesis word. Position-by-position comparison counted every word after one
@@ -157,6 +182,7 @@ def main():
         res = {
             "wer": round(jiwer.wer(refs, hyps), 4),
             "cer": round(jiwer.cer(refs, hyps), 4),
+            "restart_tolerant": restart_tolerant(refs, hyps),
             "stable_lag_s": summarize(stable_all),
             "first_lag_s": summarize(first_all),
             "words_never_stable": sum(x is None for x in stable_all),

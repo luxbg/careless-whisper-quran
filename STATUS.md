@@ -35,3 +35,4 @@
 - No held-out-voice test yet: tarteel-ai/tlog (gated, user must accept terms) or app mistake fixtures.
 - Destroy the Vast instance when the full run + eval are done (stopped instances still bill disk).
 - Decoder TODO (after full run): end-of-stream truncation — last word(s) of long ayat cut (e.g. «لَعَلَّه»); keep decoding final chunk until EOT. Mac MPS PyTorch: ~205 ms/300 ms chunk (RTF 0.8), step-15k ckpt CER 2.8% on 20 clips (`mac_test/`).
+- Reciter restarts: test refs are ayah text, reciters repeat phrases (confirmed by ear on 2 clips) → model's correct repeat scored as error. Eval now also reports `restart_tolerant` CER/WER (drops 1 copy of an adjacent repeated span ≥2 words not in ref). Step-17.4k snapshot: 300 ms CER 2.02% raw / 1.16% tolerant; 600 ms 1.71% / 1.00%. Caveat: also hides decoder-made duplicates. Training .wrd for such clips are aligned to text without the repeat (noisy labels) — consider filtering later.

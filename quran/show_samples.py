@@ -4,6 +4,8 @@ import argparse
 import json
 import random
 
+from quran.eval_streaming import collapse_restarts, restart_tolerant
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -20,6 +22,8 @@ def main():
         print(f"===== {ms} ms: CER {r['cer']:.2%}  WER {r['wer']:.2%}  ({len(clips)} clips)")
         if not clips:
             continue
+        rt = restart_tolerant([c["ref"] for c in clips], [c["hyp"] for c in clips])
+        print(f"restart-tolerant: CER {rt['cer']:.2%}  WER {rt['wer']:.2%}  ({rt['clips_with_restarts']} clips had a repeated span dropped)")
         perfect = sum(c["cer"] == 0 for c in clips)
         print(f"perfect {perfect}/{len(clips)}, CER>5%: {sum(c['cer'] > 0.05 for c in clips)}")
         picks = [("WORST", c) for c in sorted(clips, key=lambda c: -c["cer"])[:args.worst]]
