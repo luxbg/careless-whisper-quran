@@ -42,8 +42,8 @@ def sync(device: str):
 
 
 def stream_clip(model, audio: np.ndarray, chunk_ms: int, extra_blocks: int, beam: int, device: str,
-                look_back: int = 2, max_tokens: int = 0, no_repeat: int = 0):
-    """[(audio_time_s, compute_s, text)] after each chunk."""
+                look_back: int = 2, max_tokens: int = 0, no_repeat: int = 0, trace: list = None):
+    """[(audio_time_s, compute_s, text)] after each chunk. `trace` (optional) gets each chunk's raw token ids."""
     model.reset(use_stream=True)
     options = DecodingOptions(
         language="ar", gran=chunk_ms // 20, single_frame_mel=True, without_timestamps=True,
@@ -66,6 +66,8 @@ def stream_clip(model, audio: np.ndarray, chunk_ms: int, extra_blocks: int, beam
         mel = spec.calc_mel_with_new_frame(torch.from_numpy(frame).to(device))
         result = model.decode(mel.squeeze(0), options)
         sync(device)
+        if trace is not None:
+            trace.append(list(result.tokens[0] if result.tokens and isinstance(result.tokens[0], list) else result.tokens))
         steps.append(((i + 1) * chunk / SAMPLE_RATE, time.perf_counter() - t0, result.text.strip()))
     return steps
 
