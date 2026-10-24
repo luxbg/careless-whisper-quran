@@ -100,6 +100,14 @@ def train_model(log_output_dir, check_output_dir, model_name, train_set, val_set
         # accumulate_grad_batches=cfg.gradient_accumulation_steps,
     )
 
+    if cfg.validate_ckpt:
+        # Same val set, batches, mask and metrics as during training, nothing is written
+        trainer = Trainer(accelerator=DEVICE, logger=False, enable_checkpointing=False, deterministic=True,
+                          precision=cfg.precision, limit_val_batches=cfg.limit_val_batches)
+        res = trainer.validate(model, ckpt_path=cfg.validate_ckpt)
+        print("VALIDATE", cfg.validate_ckpt, {k: round(float(v), 5) for k, v in res[0].items()}, flush=True)
+        return
+
     ckpt = None if cfg.benchmark else cfg.ckpt
     if ckpt == "auto":
         last = Path(check_output_dir) / "steps_checkpoint" / "last.ckpt"
@@ -163,6 +171,7 @@ if __name__ == "__main__":
         max_steps=args.max_steps,
         benchmark=args.benchmark,
         usd_per_hour=args.usd_per_hour,
+        validate_ckpt=args.validate_ckpt,
     )
     cfg.logger = args.logger
 

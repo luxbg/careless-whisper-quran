@@ -61,6 +61,7 @@ class Config:
     max_steps: int = -1
     benchmark: int = 0
     usd_per_hour: float = 0.0
+    validate_ckpt: str = None
 
 def parse_cmdl():
     # parser
@@ -122,4 +123,6 @@ def parse_cmdl():
     parser.add_argument('--usd_per_hour', type=float, help="GPU price for the --benchmark cost projection", default=0.0)
     parser.add_argument('--logger', type=str, choices=["wandb", "csv"], help="wandb or a local CSV log", default="csv")
 
+    parser.add_argument('--validate_ckpt', type=str, default=None,
+                        help="only run the training-time validation (teacher-forced, block-causal mask) on this checkpoint")
     return parser.parse_args()

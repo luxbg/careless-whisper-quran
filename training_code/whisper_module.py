@@ -428,10 +428,18 @@ class LoRAStreamedWhisper(WhisperCustomModel):
 
     def validation_step(self, batch, batch_id):
         out, loss = self._forward_step(batch, "val")
-        preds = [self._decode_text(o) for o in torch.argmax(out, dim=-1)]
+        pred_ids = torch.argmax(out, dim=-1)
+        preds = [self._decode_text(o) for o in pred_ids]
         refs = [self._decode_text(l) for l in batch["labels"]]
         wer = self.metrics_wer.compute(references=refs, predictions=preds)
         cer = self.metrics_cer.compute(references=refs, predictions=preds)
+        # preds above run to the first predicted <|endoftext|>: one missed EOT pulls in argmax junk
+        # from padded positions the loss never trains. Masked = cut at the reference length.
+        masked = torch.where(batch["labels"] == -100, torch.full_like(pred_ids, self.tokenizer.eot), pred_ids)
+        preds_m = [self._decode_text(o) for o in masked]
+        self.log("val/cer_masked", self.metrics_cer.compute(references=refs, predictions=preds_m), logger=True, sync_dist=True)
+        self.log("val/wer_masked", self.metrics_wer.compute(references=refs, predictions=preds_m), logger=True, sync_dist=True)
+        self.log("val/eot_missed", float(sum(len(p) > len(m) for p, m in zip(preds, preds_m))), logger=True, sync_dist=True, reduce_fx="sum")
 
         self.log("val/loss", loss, on_step=True, prog_bar=True, logger=True, sync_dist=True)
         self.log("val/wer", wer, on_step=True, prog_bar=True, logger=True, sync_dist=True)
