@@ -125,7 +125,7 @@ def main():
     report = {"base": str(args.base), "lora": str(args.lora), "tsv": str(args.tsv), "clips": len(df),
               "decode": {"look_back": args.look_back, "max_tokens": args.max_tokens, "no_repeat": args.no_repeat}, "results": {}}
     for chunk_ms in args.chunk_ms:
-        refs, hyps, stable_all, first_all, compute, audio_s = [], [], [], [], [], 0.0
+        refs, hyps, wavs, stable_all, first_all, compute, audio_s = [], [], [], [], [], [], 0.0
         t_start = time.time()
         for n, row in enumerate(df.itertuples(), 1):
             audio, sr = sf.read(row.wav_path, dtype="float32")
@@ -136,6 +136,7 @@ def main():
             stable, first = word_lags(steps, ref_words, read_word_ends(row.tg_path))
             refs.append(" ".join(ref_words))
             hyps.append(steps[-1][2] if steps else "")
+            wavs.append(row.wav_path)
             stable_all += stable
             first_all += first
             compute += [s[1] for s in steps]
@@ -155,10 +156,10 @@ def main():
             "words_total": len(stable_all),
             "chunk_compute_ms": summarize([c * 1000 for c in compute]),
             "rtf": round(sum(compute) / audio_s, 4),
-            "examples": [{"ref": r, "hyp": h} for r, h in list(zip(refs, hyps))[:5]],
+            "clips": [{"wav": w, "cer": round(jiwer.cer(r, h), 4), "ref": r, "hyp": h} for w, r, h in zip(wavs, refs, hyps)],
         }
         report["results"][str(chunk_ms)] = res
-        print(json.dumps({chunk_ms: {k: v for k, v in res.items() if k != "examples"}}, ensure_ascii=False), flush=True)
+        print(json.dumps({chunk_ms: {k: v for k, v in res.items() if k != "clips"}}, ensure_ascii=False), flush=True)
 
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
