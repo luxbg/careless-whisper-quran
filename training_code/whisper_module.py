@@ -441,10 +441,19 @@ class LoRAStreamedWhisper(WhisperCustomModel):
         preds_m = [self._decode_text(o) for o in masked]
         self.log("val/cer_masked", self.metrics_cer.compute(references=refs, predictions=preds_m), logger=True, sync_dist=True)
         self.log("val/wer_masked", self.metrics_wer.compute(references=refs, predictions=preds_m), logger=True, sync_dist=True)
+        # positionwise: the teacher-forced prediction at every reference position, EOTs skipped instead of
+        # ending the text. A premature EOT on a long ayah no longer turns the whole clip into deletions.
+        lab = batch["labels"]
+        preds_pw = [self.normalizer(self.tokenizer.decode([t for t, l in zip(p.tolist(), y.tolist())
+                                                           if l != -100 and 0 <= t < self.tokenizer.eot]))
+                    for p, y in zip(pred_ids, lab)]
+        self.log("val/cer_pw", self.metrics_cer.compute(references=refs, predictions=preds_pw), logger=True, sync_dist=True)
+        self.log("val/wer_pw", self.metrics_wer.compute(references=refs, predictions=preds_pw), logger=True, sync_dist=True)
+        self.log("val/eot_early", float(sum(len(p) < len(q) for p, q in zip(preds, preds_pw))), logger=True, sync_dist=True, reduce_fx="sum")
         if os.environ.get("VAL_DUMP"):  # per-clip predictions, one JSON line per clip
             with open(os.environ["VAL_DUMP"], "a", encoding="utf-8") as f:
-                for b, (r, p) in enumerate(zip(refs, preds)):
-                    f.write(json.dumps({"batch": batch_id, "i": b, "ref": r, "pred": p,
+                for b, (r, p, q) in enumerate(zip(refs, preds, preds_pw)):
+                    f.write(json.dumps({"batch": batch_id, "i": b, "ref": r, "pred": p, "pred_pw": q,
                                         "cer": self.metrics_cer.compute(references=[r], predictions=[p]) if r else None},
                                        ensure_ascii=False) + "\n")
         self.log("val/eot_missed", float(sum(len(p) > len(m) for p, m in zip(preds, preds_m))), logger=True, sync_dist=True, reduce_fx="sum")
