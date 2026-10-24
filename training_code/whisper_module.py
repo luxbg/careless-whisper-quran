@@ -1,3 +1,5 @@
+import json
+import os
 import sys
 sys.path.append("./")
 import torch
@@ -439,6 +441,12 @@ class LoRAStreamedWhisper(WhisperCustomModel):
         preds_m = [self._decode_text(o) for o in masked]
         self.log("val/cer_masked", self.metrics_cer.compute(references=refs, predictions=preds_m), logger=True, sync_dist=True)
         self.log("val/wer_masked", self.metrics_wer.compute(references=refs, predictions=preds_m), logger=True, sync_dist=True)
+        if os.environ.get("VAL_DUMP"):  # per-clip predictions, one JSON line per clip
+            with open(os.environ["VAL_DUMP"], "a", encoding="utf-8") as f:
+                for b, (r, p) in enumerate(zip(refs, preds)):
+                    f.write(json.dumps({"batch": batch_id, "i": b, "ref": r, "pred": p,
+                                        "cer": self.metrics_cer.compute(references=[r], predictions=[p]) if r else None},
+                                       ensure_ascii=False) + "\n")
         self.log("val/eot_missed", float(sum(len(p) > len(m) for p, m in zip(preds, preds_m))), logger=True, sync_dist=True, reduce_fx="sum")
 
         self.log("val/loss", loss, on_step=True, prog_bar=True, logger=True, sync_dist=True)
