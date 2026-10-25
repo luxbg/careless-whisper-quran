@@ -70,11 +70,15 @@ Train on `obadx/muaalem-annotated-v3` only (TLOG explicitly out of scope for now
 7. **Ship**: export + convert to ggml (`quran.export`, convert-pt-to-ggml, whisper-quantize q5_1), check
    `quran.stream_cpp --tsv` speed/CER, update HF card + reports with results.
 
+## Decisions (2026-10-25, user)
+
+- Start from step 24,900 LoRA (keep rank 16).
+- Muaalem only; watch EveryAyah 300-clip test, add ~10% EA replay only if EA CER regresses > 0.2 pt.
+- Hold out reciters Ahmed Mohamed Amer (id 5, EG) + Ibrahim Al-Akhdar (id 13, SA), ~62 h; plus ~1% random
+  segments of seen reciters as val.
+- Train on all styles (murattal, above_murattal, mujawad, hadr); report CER per style.
+- Label isti'adha + bismillah with fixed Tanzil-simple text; drop segments with sadaka.
+
 ## Unresolved questions
 
-- Start from step 24,900 LoRA (recommended) or from the base fine-tune with a fresh LoRA?
-- Muaalem only, or mix in some EveryAyah to avoid drifting on its reciters? (User said Muaalem only "for now".)
-- Which reciter(s) to hold out? Include mujawad / fast styles in training or test only?
-- Labels for non-Quran parts: train the model to write isti'adha and bismillah text? Drop or label "sadaka"?
-- Keep LoRA rank 16, or raise to 32/64 and/or add MLP adapters (would need training from the base fine-tune)?
-- Budget and GPU choice for the full run (needs Vast top-up).
+- GPU + budget (comparison table given; user to pick, needs Vast top-up).
