@@ -25,7 +25,7 @@ import soundfile as sf
 import torch
 
 from quran.eval_streaming import LOOKAHEAD_SAMPLES, MAX_SAMPLES, sync
-from quran.streaming_io import load_trained
+from quran.streaming_io import fold_lora, load_trained
 from whisper_rt.audio import SAMPLE_RATE, SpectrogramStream
 from whisper_rt.streaming_decoding import DecodingOptions
 
@@ -195,7 +195,7 @@ def main():
     threading.Thread(target=serve, args=(state, args.port), daemon=True).start()
     print(f"open http://localhost:{args.port}", flush=True)
     dev = args.torch_device
-    model = load_trained(args.base, args.lora, dev)
+    model = fold_lora(load_trained(args.base, args.lora, dev))  # LoRA folded: ~25% faster per chunk
     state.update(state="listening")
 
     blocks: queue.Queue = queue.Queue()

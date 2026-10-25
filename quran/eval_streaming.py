@@ -42,13 +42,13 @@ def sync(device: str):
 
 
 def stream_clip(model, audio: np.ndarray, chunk_ms: int, extra_blocks: int, beam: int, device: str,
-                look_back: int = 2, max_tokens: int = 0, no_repeat: int = 0, trace: list = None):
+                look_back: int = 2, max_tokens: int = 0, no_repeat: int = 0, trace: list = None, use_kv_cache: bool = False):
     """[(audio_time_s, compute_s, text)] after each chunk. `trace` (optional) gets each chunk's raw token ids."""
     model.reset(use_stream=True)
     options = DecodingOptions(
         language="ar", gran=chunk_ms // 20, single_frame_mel=True, without_timestamps=True,
         beam_size=beam, temperature=0.0, look_ahead_blocks=extra_blocks,
-        stream_decode=True, use_kv_cache=False, use_ca_kv_cache=True,
+        stream_decode=True, use_kv_cache=use_kv_cache, use_ca_kv_cache=True,
         n_tokens_look_back=look_back, max_tokens_per_chunk=max_tokens, no_repeat_ngram=no_repeat,
     )
     spec = SpectrogramStream(n_mels=model.dims.n_mels)
@@ -63,7 +63,7 @@ def stream_clip(model, audio: np.ndarray, chunk_ms: int, extra_blocks: int, beam
         frame = wav[lo:(i + 1) * chunk + LOOKAHEAD_SAMPLES]
         sync(device)
         t0 = time.perf_counter()
-        mel = spec.calc_mel_with_new_frame(torch.from_numpy(frame).to(device))
+        mel = spec.calc_mel_with_new_frame(torch.from_numpy(frame).to(device)).to(model.dims_dtype if hasattr(model, "dims_dtype") else next(model.parameters()).dtype)
         result = model.decode(mel.squeeze(0), options)
         sync(device)
         if trace is not None:

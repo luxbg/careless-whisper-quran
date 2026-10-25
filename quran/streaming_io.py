@@ -9,6 +9,20 @@ import whisper_rt
 from whisper_rt.streaming_model import LoraLinearLayer, StreamingWhisper
 
 
+@torch.no_grad()
+def fold_lora(model: StreamingWhisper) -> StreamingWhisper:
+    """Fold each LoRA delta into its base Linear and switch the LoRA path off. The LoRA layer rebuilds
+    A @ B (a full in x out matrix) on every call, which roughly doubles inference cost; folded, it's free.
+    Inference only: training needs the separate A/B."""
+    from whisper_rt.streaming_model import LoraLinearLayer
+    for m in model.modules():
+        if isinstance(m, LoraLinearLayer) and m.aggregate_lora:
+            lora = m.lora_layer
+            m.base_layer.weight += ((lora.lora_A @ lora.lora_B) * lora.scale).T.to(m.base_layer.weight.dtype)
+            m.turn_off_lora()
+    return model
+
+
 def load_trained(base_pt: Path, lora_ckpt: Optional[Path], device: str = "cpu") -> StreamingWhisper:
     """Base turbo weights + LoRA from a training checkpoint. With lora_ckpt=None
     the LoRA B matrices are zero, i.e. the untrained causal baseline."""
