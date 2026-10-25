@@ -1,6 +1,7 @@
 """Live microphone -> streaming Whisper (block-causal encoder + LoRA) -> web page in the Uthmani Hafs font.
 
-    python -m quran.live_mic --lora mac_test/final.ckpt            # then open http://localhost:8765
+    python -m quran.live_mic                                       # whisper.cpp engine, then open http://localhost:8765
+    python -m quran.live_mic --engine torch --lora mac_test/final.ckpt
     python -m quran.live_mic --lora mac_test/final.ckpt --wav clip.flac   # replay a file as if it were the mic
 
 Recitation is cut into segments at pauses (and before Whisper's 30 s window): each segment streams from a
@@ -176,11 +177,47 @@ class Segment:
         return time.perf_counter() - t0
 
 
+class CppSegment:
+    """Same interface as Segment, backed by whisper.cpp (quran.stream_cpp): decoder ~10x cheaper than PyTorch."""
+
+    def __init__(self, streamer, preroll: np.ndarray):
+        streamer.reset()
+        streamer.wav = preroll.astype(np.float32).copy()
+        self.s = streamer
+        self.text = ""
+
+    @property
+    def wav(self):
+        return self.s.wav
+
+    @wav.setter
+    def wav(self, value):
+        self.s.wav = value
+
+    @property
+    def i(self):
+        return self.s.i
+
+    def ready(self):
+        return len(self.s.wav) >= (self.s.i + 1) * self.s.chunk + LOOKAHEAD_SAMPLES and not self.s.full()
+
+    def full(self):
+        return self.s.full()
+
+    def step(self, device):
+        s = self.s
+        lo = 0 if s.i == 0 else s.i * s.chunk + LOOKAHEAD_SAMPLES
+        dt, self.text = s.step(s.wav[lo:(s.i + 1) * s.chunk + LOOKAHEAD_SAMPLES])
+        return dt
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="models/quran-turbo.pt")
-    ap.add_argument("--lora", required=True)
-    ap.add_argument("--chunk-ms", type=int, default=600, help="300 = lower lag, but the Mac may fall behind")
+    ap.add_argument("--engine", choices=["cpp", "torch"], default="cpp", help="cpp = whisper.cpp Metal (fast decoder)")
+    ap.add_argument("--ggml", default="models/ggml/ggml-quran-stream-24900-f16.bin", help="cpp engine model")
+    ap.add_argument("--lora", help="torch engine: LoRA checkpoint")
+    ap.add_argument("--chunk-ms", type=int, default=None, help="default 300 (cpp) / 600 (torch)")
     ap.add_argument("--look-back", type=int, default=8)
     ap.add_argument("--max-tokens", type=int, default=8)
     ap.add_argument("--pause-ms", type=int, default=900, help="silence that ends a segment")
@@ -190,12 +227,19 @@ def main():
     ap.add_argument("--wav", help="replay this file instead of the microphone")
     ap.add_argument("--torch-device", default="mps" if torch.backends.mps.is_available() else "cpu")
     args = ap.parse_args()
+    args.chunk_ms = args.chunk_ms or (300 if args.engine == "cpp" else 600)
 
     state = State(args.chunk_ms)
     threading.Thread(target=serve, args=(state, args.port), daemon=True).start()
     print(f"open http://localhost:{args.port}", flush=True)
     dev = args.torch_device
-    model = fold_lora(load_trained(args.base, args.lora, dev))  # LoRA folded: ~25% faster per chunk
+    if args.engine == "cpp":
+        from quran.stream_cpp import CppStreamer
+        streamer = CppStreamer(args.ggml, args.chunk_ms, args.look_back, args.max_tokens, flash_attn=False)
+        new_segment = lambda preroll: CppSegment(streamer, preroll)
+    else:
+        model = fold_lora(load_trained(args.base, args.lora, dev))  # LoRA folded: ~25% faster per chunk
+        new_segment = lambda preroll: Segment(model, args, preroll)
     state.update(state="listening")
 
     blocks: queue.Queue = queue.Queue()
@@ -218,7 +262,7 @@ def main():
         if seg is None:
             if not speech:
                 continue
-            seg, quiet = Segment(model, args, np.concatenate(recent[:-1]) if len(recent) > 1 else np.zeros(0, np.float32)), 0
+            seg, quiet = new_segment(np.concatenate(recent[:-1]) if len(recent) > 1 else np.zeros(0, np.float32)), 0
         seg.wav = np.concatenate([seg.wav, b])
         quiet = 0 if speech else quiet + 1
         while seg.ready():

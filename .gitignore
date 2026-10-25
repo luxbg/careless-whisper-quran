@@ -25,3 +25,4 @@ models/
 runs*/
 prepared*/
 mac_test/
+whisper.cpp/

@@ -1,0 +1,389 @@
+diff --git a/include/whisper.h b/include/whisper.h
+index 545084e..c66e3e4 100644
+--- a/include/whisper.h
++++ b/include/whisper.h
+@@ -392,6 +392,20 @@ extern "C" {
+     WHISPER_API int whisper_n_len_from_state(struct whisper_state * state); // mel length
+     WHISPER_API int whisper_n_vocab         (struct whisper_context * ctx);
+     WHISPER_API int whisper_n_text_ctx      (struct whisper_context * ctx);
++    // Streaming-trained (block-causal) encoders: mask encoder self-attention to blocks of `block` frames
++    // (20 ms each); the first extra_blocks+1 blocks see each other. block = 0 restores full attention.
++    WHISPER_API void whisper_set_encoder_causal(struct whisper_context * ctx, int block, int extra_blocks);
++    // Encode only the first n_audio_ctx encoder frames (2 mel frames each); 0 = full 1500
++    WHISPER_API void whisper_set_audio_ctx(struct whisper_context * ctx, int n_audio_ctx);
++    // Streaming encode for block-causal models: computes encoder frames [f0, f1) from the mel set with
++    // whisper_set_mel (all audio so far), reusing cached K/V of frames < f0, then the cross-attention K/V for
++    // frames [0, f1). f0 = first frame not final yet (0 at the start of a stream). Decode afterwards as usual.
++    WHISPER_API int whisper_encode_stream(struct whisper_context * ctx, int f0, int f1, int block, int extra_blocks, int n_threads);
++    WHISPER_API int whisper_debug_get_embd_conv(struct whisper_context * ctx, float * out, int n_floats);
++    WHISPER_API int whisper_debug_get_embd_enc(struct whisper_context * ctx, float * out, int n_floats);
++    // whisper_decode, but logits for every token from index first_logit on (rows of n_vocab in whisper_get_logits)
++    WHISPER_API int whisper_decode_logits_from(struct whisper_context * ctx, const whisper_token * tokens, int n_tokens, int n_past, int n_threads, int first_logit);
++
+     WHISPER_API int whisper_n_audio_ctx     (struct whisper_context * ctx);
+     WHISPER_API int whisper_is_multilingual (struct whisper_context * ctx);
+ 
+diff --git a/src/whisper.cpp b/src/whisper.cpp
+index 1675f33..eaf6be4 100644
+--- a/src/whisper.cpp
++++ b/src/whisper.cpp
+@@ -932,6 +932,19 @@ struct whisper_state {
+     // [EXPERIMENTAL] speed-up techniques
+     int32_t exp_n_audio_ctx = 0; // 0 - use default
+ 
++    // block-causal encoder self-attention for streaming-trained models (CarelessWhisper): frames of block b
++    // attend to blocks <= b; the first enc_causal_extra+1 blocks see each other. 0 = off (full attention)
++    int32_t enc_causal_block = 0;
++    int32_t enc_causal_extra = 0;
++    std::vector<float> inp_enc_mask;
++
++    // streaming encoder cache: per-layer K/V and encoder output for frames already final (whisper_encode_stream)
++    whisper_kv_cache enc_stream_kv;
++    whisper_kv_cache enc_stream_out;
++    whisper_kv_cache enc_stream_conv;  // conv output copied out of the conv scheduler's buffer
++    std::vector<uint8_t> enc_stream_view_buf;
++    std::vector<float> inp_stream_mask;
++
+     whisper_vad_context * vad_context = nullptr;
+ 
+     struct vad_segment_info {
+@@ -2106,6 +2119,17 @@ static struct ggml_cgraph * whisper_build_graph_encoder(
+ 
+     ggml_cgraph * gf = ggml_new_graph_custom(ctx0, WHISPER_MAX_NODES, false);
+ 
++    struct ggml_tensor * enc_mask     = nullptr;
++    struct ggml_tensor * enc_mask_f16 = nullptr;
++    if (wstate.enc_causal_block > 0) {
++        enc_mask = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, wctx.params.flash_attn ? n_ctx_pad : n_ctx, n_ctx, 1);
++        ggml_set_name(enc_mask, "enc_KQ_mask");
++        ggml_set_input(enc_mask);
++        if (wctx.params.flash_attn) {
++            enc_mask_f16 = ggml_cast(ctx0, enc_mask, GGML_TYPE_F16);
++        }
++    }
++
+     struct ggml_tensor * cur = ggml_view_tensor(ctx0, wstate.embd_conv);
+ 
+     const float KQscale = 1.0f/sqrtf(float(n_state_head));
+@@ -2198,7 +2222,7 @@ static struct ggml_cgraph * whisper_build_graph_encoder(
+                             ggml_element_size(kv_pad.v)*n_state_head,
+                             0);
+ 
+-                cur = ggml_flash_attn_ext(ctx0, Q, K, V, nullptr, KQscale, 0.0f, 0.0f);
++                cur = ggml_flash_attn_ext(ctx0, Q, K, V, enc_mask_f16, KQscale, 0.0f, 0.0f);
+ 
+                 cur = ggml_reshape_2d(ctx0, cur, n_state, n_ctx);
+             } else {
+@@ -2212,7 +2236,7 @@ static struct ggml_cgraph * whisper_build_graph_encoder(
+                 // K * Q
+                 struct ggml_tensor * KQ = ggml_mul_mat(ctx0, K, Q);
+ 
+-                struct ggml_tensor * KQ_soft_max = ggml_soft_max_ext(ctx0, KQ, nullptr, KQscale, 0.0f);
++                struct ggml_tensor * KQ_soft_max = ggml_soft_max_ext(ctx0, KQ, enc_mask, KQscale, 0.0f);
+ 
+                 struct ggml_tensor * V =
+                     ggml_cast(ctx0,
+@@ -2491,6 +2515,24 @@ static bool whisper_encode_internal(
+             return false;
+         }
+ 
++        if (wstate.enc_causal_block > 0) {
++            struct ggml_tensor * m = ggml_graph_get_tensor(gf, "enc_KQ_mask");
++            const int n_kv  = m->ne[0];
++            const int n_q   = m->ne[1];
++            const int n_ctx = wstate.exp_n_audio_ctx > 0 ? wstate.exp_n_audio_ctx : wctx.model.hparams.n_audio_ctx;
++            const int B = wstate.enc_causal_block;
++            const int E = wstate.enc_causal_extra;
++            wstate.inp_enc_mask.assign((size_t) n_kv*n_q, -INFINITY);
++            for (int q = 0; q < n_q; ++q) {
++                const int b   = q / B;
++                const int lim = std::min(n_ctx, b <= E ? B*(E + 1) : B*(b + 1));
++                for (int k = 0; k < lim; ++k) {
++                    wstate.inp_enc_mask[(size_t) q*n_kv + k] = 0.0f;
++                }
++            }
++            ggml_backend_tensor_set(m, wstate.inp_enc_mask.data(), 0, ggml_nbytes(m));
++        }
++
+         if (!ggml_graph_compute_helper(sched, gf, n_threads)) {
+             return false;
+         }
+@@ -3929,6 +3971,9 @@ void whisper_free_state(struct whisper_state * state) {
+         whisper_kv_cache_free(state->kv_self);
+         whisper_kv_cache_free(state->kv_cross);
+         whisper_kv_cache_free(state->kv_pad);
++        whisper_kv_cache_free(state->enc_stream_kv);
++        whisper_kv_cache_free(state->enc_stream_out);
++        whisper_kv_cache_free(state->enc_stream_conv);
+ 
+ #ifdef WHISPER_USE_COREML
+         if (state->ctx_coreml != nullptr) {
+@@ -4058,6 +4103,228 @@ int whisper_encode_with_state(struct whisper_context * ctx, struct whisper_state
+     return 0;
+ }
+ 
++
++// ---------------------------------------------------------------------------------------------------------------
++// Streaming encoder for block-causal models: only encoder frames [f0, f1) are computed; their keys/values go into
++// a per-layer cache and they attend to cached frames [0, f0). Frames whose block mask reaches past what existed
++// when they were computed must be recomputed, so the caller passes f0 = the first non-final frame.
++static struct ggml_cgraph * whisper_build_graph_encoder_stream(whisper_context & wctx, whisper_state & wstate,
++                                                                int f0, int f1, int skip, int n_conv) {
++    const auto & model   = wctx.model;
++    const auto & hparams = model.hparams;
++
++    const int n_new        = f1 - f0;
++    const int n_state      = hparams.n_audio_state;
++    const int n_head       = hparams.n_audio_head;
++    const int n_layer      = hparams.n_audio_layer;
++    const int n_max        = hparams.n_audio_ctx;
++    const int n_state_head = n_state/n_head;
++
++    auto & kv = wstate.enc_stream_kv;
++    auto & eo = wstate.enc_stream_out;
++
++    struct ggml_init_params params = {
++        /*.mem_size   =*/ wstate.sched_encode.meta.size(),
++        /*.mem_buffer =*/ wstate.sched_encode.meta.data(),
++        /*.no_alloc   =*/ true,
++    };
++    struct ggml_context * ctx0 = ggml_init(params);
++    ggml_cgraph * gf = ggml_new_graph_custom(ctx0, WHISPER_MAX_NODES, false);
++
++    struct ggml_tensor * mask = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, f1, n_new);
++    ggml_set_name(mask, "enc_stream_mask");
++    ggml_set_input(mask);
++
++    // conv output is [time, n_state]; a mid-stream window starts one frame early (conv context), drop it
++    struct ggml_tensor * conv = wstate.enc_stream_conv.k;
++    struct ggml_tensor * cur  = ggml_view_2d(ctx0, conv, n_new, n_state, n_conv*ggml_element_size(conv), skip*ggml_element_size(conv));
++    struct ggml_tensor * e_pe = ggml_view_2d(ctx0, model.e_pe, model.e_pe->ne[0], n_new, model.e_pe->nb[1], f0*model.e_pe->nb[1]);
++    cur = ggml_add(ctx0, e_pe, ggml_cont(ctx0, ggml_transpose(ctx0, cur)));
++
++    const float  KQscale = 1.0f/sqrtf(float(n_state_head));
++    const size_t es      = ggml_element_size(kv.k);
++
++    struct ggml_tensor * inpL = cur;
++    for (int il = 0; il < n_layer; ++il) {
++        const auto & layer = model.layers_encoder[il];
++
++        cur = ggml_norm(ctx0, inpL, hparams.eps);
++        cur = ggml_add(ctx0, ggml_mul(ctx0, cur, layer.attn_ln_0_w), layer.attn_ln_0_b);
++
++        struct ggml_tensor * Qcur = ggml_add(ctx0, ggml_mul_mat(ctx0, layer.attn_q_w, cur), layer.attn_q_b);
++        struct ggml_tensor * Kcur = ggml_mul_mat(ctx0, layer.attn_k_w, cur);
++        struct ggml_tensor * Vcur = ggml_add(ctx0, ggml_mul_mat(ctx0, layer.attn_v_w, cur), layer.attn_v_b);
++
++        // the cache holds F32 K/V of frames [0, f0); attention uses cache ++ new frames, and the new frames are
++        // written to the cache for later chunks (disjoint range, so nothing reads what this graph writes)
++        const size_t off = (size_t) il*n_max*n_state*es;
++        ggml_build_forward_expand(gf, ggml_cpy(ctx0, Kcur, ggml_view_1d(ctx0, kv.k, (int64_t) n_new*n_state, off + (size_t) f0*n_state*es)));
++        ggml_build_forward_expand(gf, ggml_cpy(ctx0, Vcur, ggml_view_1d(ctx0, kv.v, (int64_t) n_new*n_state, off + (size_t) f0*n_state*es)));
++        struct ggml_tensor * Kall = Kcur;
++        struct ggml_tensor * Vall = Vcur;
++        if (f0 > 0) {
++            Kall = ggml_concat(ctx0, ggml_view_2d(ctx0, kv.k, n_state, f0, n_state*es, off), Kcur, 1);
++            Vall = ggml_concat(ctx0, ggml_view_2d(ctx0, kv.v, n_state, f0, n_state*es, off), Vcur, 1);
++        }
++
++        struct ggml_tensor * Q = ggml_permute(ctx0, ggml_reshape_3d(ctx0, Qcur, n_state_head, n_head, n_new), 0, 2, 1, 3);
++        struct ggml_tensor * K = ggml_permute(ctx0,
++                ggml_cast(ctx0, ggml_reshape_3d(ctx0, Kall, n_state_head, n_head, f1), wctx.itype), 0, 2, 1, 3);
++        struct ggml_tensor * KQ = ggml_mul_mat(ctx0, K, Q);
++        struct ggml_tensor * KQ_soft_max = ggml_soft_max_ext(ctx0, KQ, mask, KQscale, 0.0f);
++        struct ggml_tensor * V = ggml_cast(ctx0, ggml_permute(ctx0,
++                ggml_reshape_3d(ctx0, Vall, n_state_head, n_head, f1), 1, 2, 0, 3), wctx.itype);
++        struct ggml_tensor * KQV = ggml_mul_mat(ctx0, V, KQ_soft_max);
++        cur = ggml_cont_2d(ctx0, ggml_permute(ctx0, KQV, 0, 2, 1, 3), n_state, n_new);
++
++        cur = ggml_add(ctx0, ggml_mul_mat(ctx0, layer.attn_ln_1_w, cur), layer.attn_ln_1_b);
++        cur = ggml_add(ctx0, cur, inpL);
++
++        struct ggml_tensor * inpFF = cur;
++        cur = ggml_norm(ctx0, inpFF, hparams.eps);
++        cur = ggml_add(ctx0, ggml_mul(ctx0, cur, layer.mlp_ln_w), layer.mlp_ln_b);
++        cur = ggml_gelu(ctx0, ggml_add(ctx0, ggml_mul_mat(ctx0, layer.mlp_0_w, cur), layer.mlp_0_b));
++        cur = ggml_add(ctx0, ggml_mul_mat(ctx0, layer.mlp_1_w, cur), layer.mlp_1_b);
++
++        inpL = ggml_add(ctx0, cur, inpFF);
++    }
++
++    cur = ggml_norm(ctx0, inpL, hparams.eps);
++    cur = ggml_add(ctx0, ggml_mul(ctx0, cur, model.e_ln_w), model.e_ln_b);
++
++    ggml_build_forward_expand(gf, ggml_cpy(ctx0, cur,
++            ggml_view_1d(ctx0, eo.k, (int64_t) n_new*n_state, (size_t) f0*n_state*ggml_element_size(eo.k))));
++
++    ggml_free(ctx0);
++    return gf;
++}
++
++int whisper_encode_stream(struct whisper_context * ctx, int f0, int f1, int block, int extra_blocks, int n_threads) {
++    whisper_context & wctx   = *ctx;
++    whisper_state   & wstate = *ctx->state;
++    const auto & hparams = wctx.model.hparams;
++
++    if (f0 < 0 || f1 <= f0 || f1 > hparams.n_audio_ctx || 2*f1 > wstate.mel.n_len + 1) {
++        WHISPER_LOG_ERROR("%s: bad frame range [%d, %d) for %d mel frames\n", __func__, f0, f1, wstate.mel.n_len);
++        return 1;
++    }
++    if (!wstate.enc_stream_kv.buffer) {
++        if (!whisper_kv_cache_init(wstate.enc_stream_kv, wstate.backends[0], GGML_TYPE_F32,
++                    hparams.n_audio_state, hparams.n_audio_layer, hparams.n_audio_ctx) ||
++            !whisper_kv_cache_init(wstate.enc_stream_out, wstate.backends[0], GGML_TYPE_F32,
++                    hparams.n_audio_state, 1, hparams.n_audio_ctx) ||
++            !whisper_kv_cache_init(wstate.enc_stream_conv, wstate.backends[0], GGML_TYPE_F32,
++                    hparams.n_audio_state, 1, hparams.n_audio_ctx + 1)) {
++            return 1;
++        }
++    }
++
++    const int64_t t_start_us = ggml_time_us();
++    const int skip = f0 > 0 ? 1 : 0;
++
++    // conv over mel [2*f0 - 2, 2*f1): exp_n_audio_ctx sizes the conv window
++    {
++        wstate.exp_n_audio_ctx = f1 - f0 + skip;
++        const int mel_offset = 2*f0 - 2*skip;
++        auto & sched = wstate.sched_conv.sched;
++        ggml_cgraph * gf = whisper_build_graph_conv(wctx, wstate);
++        if (!ggml_backend_sched_alloc_graph(sched, gf)) {
++            return 1;
++        }
++        struct ggml_tensor * mel = ggml_graph_get_tensor(gf, "mel");
++        const auto & mel_inp = wstate.mel;
++        const int n_ctx = wstate.exp_n_audio_ctx;
++        wstate.inp_mel.resize(ggml_nelements(mel));
++        float * dst = wstate.inp_mel.data();
++        memset(dst, 0, ggml_nbytes(mel));
++        const int i0 = std::min(mel_offset,           mel_inp.n_len);
++        const int i1 = std::min(mel_offset + 2*n_ctx, mel_inp.n_len);
++        for (int j = 0; j < mel_inp.n_mel; ++j) {
++            for (int i = i0; i < i1; ++i) {
++                dst[j*2*n_ctx + (i - i0)] = mel_inp.data[j*mel_inp.n_len + i];
++            }
++        }
++        ggml_backend_tensor_set(mel, wstate.inp_mel.data(), 0, ggml_nelements(mel)*sizeof(float));
++        if (!ggml_graph_compute_helper(sched, gf, n_threads)) {
++            return 1;
++        }
++        // copy [n_conv, n_state] out before another scheduler reuses that memory
++        std::vector<uint8_t> vbuf(2*ggml_tensor_overhead());
++        struct ggml_init_params vp = { vbuf.size(), vbuf.data(), true };
++        struct ggml_context * vctx = ggml_init(vp);
++        struct ggml_tensor * conv_copy = ggml_view_2d(vctx, wstate.enc_stream_conv.k, n_ctx, hparams.n_audio_state,
++                n_ctx*ggml_element_size(wstate.enc_stream_conv.k), 0);
++        ggml_backend_view_init(conv_copy);
++        ggml_backend_tensor_copy(wstate.embd_conv, conv_copy);
++        ggml_free(vctx);
++    }
++
++    // encoder layers on the new frames, attending to the cache
++    {
++        auto & sched = wstate.sched_encode.sched;
++        ggml_cgraph * gf = whisper_build_graph_encoder_stream(wctx, wstate, f0, f1, skip, f1 - f0 + skip);
++        if (!ggml_backend_sched_alloc_graph(sched, gf)) {
++            return 1;
++        }
++        struct ggml_tensor * m = ggml_graph_get_tensor(gf, "enc_stream_mask");
++        const int n_q = f1 - f0;
++        wstate.inp_stream_mask.assign((size_t) f1*n_q, -INFINITY);
++        for (int q = 0; q < n_q; ++q) {
++            const int b   = (f0 + q) / block;
++            const int lim = std::min(f1, b <= extra_blocks ? block*(extra_blocks + 1) : block*(b + 1));
++            for (int k = 0; k < lim; ++k) {
++                wstate.inp_stream_mask[(size_t) q*f1 + k] = 0.0f;
++            }
++        }
++        ggml_backend_tensor_set(m, wstate.inp_stream_mask.data(), 0, ggml_nbytes(m));
++        if (!ggml_graph_compute_helper(sched, gf, n_threads)) {
++            return 1;
++        }
++    }
++
++    // cross-attention K/V from all encoder frames [0, f1)
++    {
++        wstate.exp_n_audio_ctx = f1;
++        wstate.enc_stream_view_buf.resize(2*ggml_tensor_overhead());
++        struct ggml_init_params vparams = {
++            /*.mem_size   =*/ wstate.enc_stream_view_buf.size(),
++            /*.mem_buffer =*/ wstate.enc_stream_view_buf.data(),
++            /*.no_alloc   =*/ true,
++        };
++        struct ggml_context * vctx = ggml_init(vparams);
++        struct ggml_tensor * eo = wstate.enc_stream_out.k;
++        struct ggml_tensor * view = ggml_view_2d(vctx, eo, hparams.n_audio_state, f1, hparams.n_audio_state*ggml_element_size(eo), 0);
++        ggml_backend_view_init(view);
++        wstate.embd_enc = view;
++
++        auto & sched = wstate.sched_cross.sched;
++        ggml_cgraph * gf = whisper_build_graph_cross(wctx, wstate);
++        bool ok = ggml_backend_sched_alloc_graph(sched, gf) && ggml_graph_compute_helper(sched, gf, n_threads);
++        ggml_free(vctx);
++        if (!ok) {
++            return 1;
++        }
++    }
++
++    wstate.t_encode_us += ggml_time_us() - t_start_us;
++    wstate.n_encode++;
++    return 0;
++}
++
++int whisper_debug_get_embd_conv(struct whisper_context * ctx, float * out, int n_floats) {
++    struct ggml_tensor * t = ctx->state->embd_conv;
++    const size_t n = std::min((size_t) n_floats, (size_t) ggml_nelements(t));
++    ggml_backend_tensor_get(t, out, 0, n*sizeof(float));
++    return (int) n;
++}
++
++int whisper_debug_get_embd_enc(struct whisper_context * ctx, float * out, int n_floats) {
++    struct ggml_tensor * t = ctx->state->embd_enc;
++    const size_t n = std::min((size_t) n_floats, (size_t) ggml_nelements(t));
++    ggml_backend_tensor_get(t, out, 0, n*sizeof(float));
++    return (int) n;
++}
++
+ int whisper_encode(struct whisper_context * ctx, int offset, int n_threads) {
+     if (!whisper_encode_internal(*ctx, *ctx->state, offset, n_threads, nullptr, nullptr)) {
+         WHISPER_LOG_ERROR("%s: failed to eval\n", __func__);
+@@ -4080,6 +4347,23 @@ int whisper_decode_with_state(struct whisper_context * ctx, struct whisper_state
+     return 0;
+ }
+ 
++int whisper_decode_logits_from(struct whisper_context * ctx, const whisper_token * tokens, int n_tokens, int n_past, int n_threads, int first_logit) {
++    whisper_state * state = ctx->state;
++    whisper_batch_prep_legacy(state->batch, tokens, n_tokens, n_past, 0);
++    for (int i = std::max(0, first_logit); i < n_tokens; ++i) {
++        state->batch.logits[i] = 1;
++    }
++
++    whisper_kv_cache_seq_rm(state->kv_self, 0, n_past, -1);
++
++    if (!whisper_decode_internal(*ctx, *state, state->batch, n_threads, false, nullptr, nullptr)) {
++        WHISPER_LOG_ERROR("%s: failed to eval\n", __func__);
++        return 1;
++    }
++
++    return 0;
++}
++
+ int whisper_decode(struct whisper_context * ctx, const whisper_token * tokens, int n_tokens, int n_past, int n_threads) {
+     if (ctx->state == nullptr) {
+         WHISPER_LOG_ERROR("%s: ERROR state was not loaded.\n", __func__);
+@@ -4332,6 +4616,15 @@ int whisper_n_text_ctx(struct whisper_context * ctx) {
+     return ctx->model.hparams.n_text_ctx;
+ }
+ 
++void whisper_set_encoder_causal(struct whisper_context * ctx, int block, int extra_blocks) {
++    ctx->state->enc_causal_block = block;
++    ctx->state->enc_causal_extra = extra_blocks;
++}
++
++void whisper_set_audio_ctx(struct whisper_context * ctx, int n_audio_ctx) {
++    ctx->state->exp_n_audio_ctx = n_audio_ctx;
++}
++
+ int whisper_n_audio_ctx(struct whisper_context * ctx) {
+     return ctx->model.hparams.n_audio_ctx;
+ }

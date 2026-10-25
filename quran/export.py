@@ -57,7 +57,7 @@ def main():
     dtype = getattr(torch, args.dtype)
     state = {k: v.to(dtype) for k, v in merged_state_dict(model).items()}
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    torch.save({"dims": model.dims.__dict__, "model_state_dict": state}, args.out)
+    torch.save({"dims": model.dims.__dict__, "model_state_dict": {k: v.detach().contiguous() for k, v in state.items()}}, args.out)
     ckpt = torch.load(args.lora, map_location="cpu", weights_only=False)
     meta = {**ckpt.get("cfg", {}), "lora_ckpt": str(args.lora), "global_step": ckpt.get("global_step"),
             "note": "needs block-causal encoder mask + encoder KV cache to stream"}
