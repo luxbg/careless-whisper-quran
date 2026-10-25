@@ -1,5 +1,8 @@
 # Status — 2026-10-25 ~02:45 UTC
 
+**Next: train on Muaalem (`obadx/muaalem-annotated-v3`) only — full plan in `docs/plan-muaalem.md`.** HF repo reorganized with model card + reports (sources in `hf/`).
+
+
 Vast box 57399196 DESTROYED (credit left $6.14). Everything is on HF:
 - `Luxbg/quran-turbo-streaming-lora` (private): all checkpoints (`epoch_eval/`: epoch0, snap=17.4k, snap2=21.3k, snap3=22.8k, snap4=24.9k BEST, final), evals with per-clip transcripts, val dumps, logs, `extras/` (FastConformer ONNX, base quran-turbo.pt).
 - `Luxbg/quran-everyayah-aligned` (private dataset): prepared data as tars (40 GB).
