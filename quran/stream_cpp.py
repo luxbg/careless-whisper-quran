@@ -23,7 +23,7 @@ import torch
 from quran.eval_streaming import LOOKAHEAD_SAMPLES, MAX_SAMPLES
 from whisper_rt.audio import SAMPLE_RATE, SpectrogramStream
 
-LIB_DIR = Path(__file__).resolve().parent.parent / "whisper.cpp/build/bin"
+LIB_DIR = Path(os.environ.get("QS_LIB_DIR") or Path(__file__).resolve().parent.parent / "whisper.cpp/build/bin")
 
 
 class CppStreamer:
@@ -163,7 +163,8 @@ class CppStreamer:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
-    ap.add_argument("--wav", nargs="+", required=True)
+    ap.add_argument("--wav", nargs="+", default=[])
+    ap.add_argument("--tsv", help="score clips listed in a prepared TSV (wav_path, raw_text): CER + ms/chunk")
     ap.add_argument("--chunk-ms", type=int, default=300)
     ap.add_argument("--look-back", type=int, default=8)
     ap.add_argument("--max-tokens", type=int, default=8)
@@ -173,6 +174,24 @@ def main():
     args = ap.parse_args()
     s = CppStreamer(args.model, args.chunk_ms, args.look_back, args.max_tokens, args.threads, flash_attn=args.flash,
                     encoder_cache=not args.no_cache)
+    if args.tsv:
+        import jiwer
+        import pandas as pd
+        df = pd.read_csv(args.tsv, sep="\t")
+        base = Path(args.tsv).parent
+        refs, hyps, ms = [], [], []
+        for row in df.itertuples():
+            audio, _ = sf.read(base / row.wav_path if not Path(row.wav_path).is_absolute() else row.wav_path, dtype="float32")
+            s.reset()
+            audio = np.pad(audio, (0, max(0, min(s.chunk + LOOKAHEAD_SAMPLES, MAX_SAMPLES - len(audio)))))
+            res = []
+            for k in range(0, len(audio), 320):
+                res += s.push(audio[k:k + 320])
+            ms += [r[0] * 1000 for r in res[1:]]  # first chunk of a clip includes one-time setup
+            refs.append(" ".join(row.raw_text.split()))
+            hyps.append(res[-1][1] if res else "")
+        print(f"{Path(args.model).name}: {len(df)} clips  CER {jiwer.cer(refs, hyps):.2%}  WER {jiwer.wer(refs, hyps):.2%}"
+              f"  ms/chunk mean {np.mean(ms):.0f} median {np.median(ms):.0f} p90 {np.percentile(ms, 90):.0f} max {max(ms):.0f}", flush=True)
     for wav in args.wav:
         audio, sr = sf.read(wav, dtype="float32")
         s.reset()

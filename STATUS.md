@@ -1,4 +1,12 @@
-# Status — 2026-10-23 ~20:45 UTC
+# Status — 2026-10-25 ~02:45 UTC
+
+Vast box 57399196 DESTROYED (credit left $6.14). Everything is on HF:
+- `Luxbg/quran-turbo-streaming-lora` (private): all checkpoints (`epoch_eval/`: epoch0, snap=17.4k, snap2=21.3k, snap3=22.8k, snap4=24.9k BEST, final), evals with per-clip transcripts, val dumps, logs, `extras/` (FastConformer ONNX, base quran-turbo.pt).
+- `Luxbg/quran-everyayah-aligned` (private dataset): prepared data as tars (40 GB).
+
+Best checkpoint: step 24,900 (`mac_test/step24900.ckpt`): val corrected CER 0.59%, streaming 600 ms restart-tolerant CER 0.70%, 300 ms 1.25%.
+
+Mac runtime: whisper.cpp patch in `cpp/` (causal encoder mask, encoder + cross-attn cache, decode logits API), engine `quran/stream_cpp.py`, live page `quran/live_mic.py` (default engine cpp). q5_1 model: 300 ms chunk ~41 ms mean on M3 Pro, CER unchanged vs f16. Breakdown: encoder 28 ms, decoder re-check pass 16 ms (all tokens), new tokens 2.5x2.6 ms. Next: re-check only last ~9 tokens, cut encoder per-call overhead. Optimized build = `whisper.cpp/build-opt` (QS_LIB_DIR).
 
 ## Running now (Vast instance 57399196, RTX 4090 24 GB, Quebec, on-demand $0.634/h)
 - SSH: `ssh -p 42953 -i ~/.ssh/vastai_quran root@142.112.39.215` (wrapper used by Claude: scratchpad `box.sh`)
