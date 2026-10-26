@@ -7,7 +7,10 @@ after every chunk. Per word of the reference:
     hypothesis, minus the word's aligned end (from the .wrd file). This is the
     number to compare with the app engine's commit lag (0.47 s mean on As-Saffat).
   - first lag: first time it appeared correct (a provisional display would show it).
-Accuracy: WER/CER of the final hypothesis, diacritics kept.
+Accuracy: WER/CER of the final hypothesis, diacritics kept; quran.scoring adds restart handling,
+error classes and letter confusions. --offline decodes each whole clip with the plain (non-causal) base
+model instead: the ceiling the streaming model is trained toward. --group-by reports scores per value of
+manifest columns (e.g. reciter, style on Muaalem TSVs); --stratify COL --per-group N samples N clips per value.
 
 Usage:
   python -m quran.eval_streaming --base models/quran-turbo.pt --lora runs/.../last.ckpt \
@@ -135,6 +138,50 @@ def summarize(values):
             "p90": round(v[int(len(v) * 0.9)], 3), "n": len(v)}
 
 
+def grouped(df, cols, refs, hyps, confirms):
+    """Per-value scores of each --group-by column (raw + restart-confirmed WER/CER, word error classes)."""
+    out = {}
+    for col in cols:
+        out[col] = {}
+        for val, idx in df.reset_index(drop=True).groupby(col).groups.items():
+            s = score([refs[i] for i in idx], [hyps[i] for i in idx], [confirms[i] for i in idx])
+            out[col][str(val)] = {"clips": len(idx), "raw": s["raw"], "restart_confirmed": s.get("restart_confirmed"),
+                                  "word_errors": s["word_errors"]}
+    return out
+
+
+def clip_rows(df, cols, wavs, refs, hyps):
+    rows = df.reset_index(drop=True)
+    return [{"wav": w, "cer": round(jiwer.cer(r, h), 4) if r else None, "ref": r, "hyp": h,
+             **{c: str(rows.loc[i, c]) for c in cols}} for i, (w, r, h) in enumerate(zip(wavs, refs, hyps))]
+
+
+def offline(args, df, labels):
+    """Whole clip, plain Whisper (full attention), greedy: the base model's own accuracy."""
+    import whisper_rt
+    from whisper_rt.decoding import DecodingOptions as OfflineOptions, decode
+    model = whisper_rt.load_model(str(args.base), device=args.device).eval()
+    opts = OfflineOptions(language="ar", without_timestamps=True, fp16=args.device == "cuda",
+                          beam_size=args.beam or None)
+    refs, hyps, wavs, t0 = [], [], [], time.time()
+    for n, row in enumerate(df.itertuples(), 1):
+        audio, sr = sf.read(row.wav_path, dtype="float32")
+        assert sr == SAMPLE_RATE
+        mel = whisper_rt.log_mel_spectrogram(whisper_rt.pad_or_trim(torch.from_numpy(audio)), model.dims.n_mels)
+        with torch.no_grad():
+            hyps.append(decode(model, mel.to(args.device), opts).text.strip())
+        refs.append(" ".join(row.raw_text.split()))
+        wavs.append(row.wav_path)
+        if n % args.progress_every == 0 or n == len(df):
+            print(f"[offline] {n}/{len(df)} clips  {(time.time() - t0) / 60:.1f} min  cer {jiwer.cer(refs, hyps):.4f}", flush=True)
+    confirms = [label_confirm(labels.get(clip_key(w))) for w in wavs]  # no commit trace offline: labels only
+    res = {"scoring": {k: v for k, v in score(refs, hyps, confirms).items() if k != "per_clip"},
+           "groups": grouped(df, args.group_by, refs, hyps, confirms),
+           "clips": clip_rows(df, args.group_by, wavs, refs, hyps)}
+    print(json.dumps({k: v for k, v in res.items() if k != "clips"}, ensure_ascii=False), flush=True)
+    return {"base": str(args.base), "mode": "offline", "tsv": str(args.tsv), "clips": len(df), "results": {"offline": res}}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", type=Path, required=True)
@@ -150,17 +197,32 @@ def main():
     ap.add_argument("--look-back", type=int, default=2, help="tokens re-checked for stability each chunk (upstream 2)")
     ap.add_argument("--max-tokens", type=int, default=0, help="cap new tokens per chunk (0 = upstream, ~28)")
     ap.add_argument("--no-repeat", type=int, default=0, help="ban repeated n-grams of this many tokens (0 = off)")
+    ap.add_argument("--offline", action="store_true", help="whole-clip decode with the plain base model (no LoRA)")
+    ap.add_argument("--group-by", nargs="*", default=[], help="manifest columns to break scores down by")
+    ap.add_argument("--stratify", default=None, help="manifest column: sample --per-group clips per value")
+    ap.add_argument("--per-group", type=int, default=20)
     args = ap.parse_args()
+    if args.offline and args.lora:
+        ap.error("--offline decodes the base model; drop --lora")
 
     labels = load_labels()  # ear-checked restarts; other clips are judged by commit timing (quran.scoring)
-    model = load_trained(args.base, args.lora, args.device)
     df = pd.read_csv(args.tsv, sep="\t")
-    df = df.sample(n=min(args.limit, len(df)), random_state=0) if args.limit else df
+    if args.stratify:
+        df = df.groupby(args.stratify, group_keys=False).apply(lambda g: g.sample(n=min(args.per_group, len(g)), random_state=0))
+    elif args.limit:
+        df = df.sample(n=min(args.limit, len(df)), random_state=0)
+    if args.offline:
+        report = offline(args, df, labels)
+        if args.out:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(json.dumps(report, ensure_ascii=False, indent=1))
+        return
+    model = load_trained(args.base, args.lora, args.device)
 
     report = {"base": str(args.base), "lora": str(args.lora), "tsv": str(args.tsv), "clips": len(df),
               "decode": {"look_back": args.look_back, "max_tokens": args.max_tokens, "no_repeat": args.no_repeat}, "results": {}}
     for chunk_ms in args.chunk_ms:
-        refs, hyps, wavs, confirms, stable_all, first_all, compute, audio_s = [], [], [], [], [], [], 0.0
+        refs, hyps, wavs, confirms, stable_all, first_all, compute, audio_s = [], [], [], [], [], [], [], 0.0
         t_start = time.time()
         for n, row in enumerate(df.itertuples(), 1):
             audio, sr = sf.read(row.wav_path, dtype="float32")
@@ -190,13 +252,14 @@ def main():
             "cer": round(jiwer.cer(refs, hyps), 4),
             "restart_tolerant": restart_tolerant(refs, hyps),
             "scoring": {k: v for k, v in score(refs, hyps, confirms).items() if k != "per_clip"},
+            "groups": grouped(df, args.group_by, refs, hyps, confirms),
             "stable_lag_s": summarize(stable_all),
             "first_lag_s": summarize(first_all),
             "words_never_stable": sum(x is None for x in stable_all),
             "words_total": len(stable_all),
             "chunk_compute_ms": summarize([c * 1000 for c in compute]),
             "rtf": round(sum(compute) / audio_s, 4),
-            "clips": [{"wav": w, "cer": round(jiwer.cer(r, h), 4), "ref": r, "hyp": h} for w, r, h in zip(wavs, refs, hyps)],
+            "clips": clip_rows(df, args.group_by, wavs, refs, hyps),
         }
         report["results"][str(chunk_ms)] = res
         print(json.dumps({chunk_ms: {k: v for k, v in res.items() if k != "clips"}}, ensure_ascii=False), flush=True)
