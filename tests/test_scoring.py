@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from quran.scoring import classify, collapse, label_confirm, norm, respace, score, timing_confirm  # noqa: E402
+from quran.scoring import classify, collapse, label_confirm, norm, score, timing_confirm  # noqa: E402
 
 # 8:26, step 24,900 @300 ms: copies differ by one vowel (النَّاسَ / النَّاسُ)
 REF_826 = "أَنْ يَتَخَطَّفَكُمُ النَّاسُ فَآوَاكُمْ وَأَيَّدَكُمْ"
@@ -75,19 +75,6 @@ def test_classes():
     assert c == {"tashkeel": 1}
     c, conf = classify("كَالَّتِي نَقَضَتْ", "قَالَّتِي نَقَضَتْ")
     assert c == {"letter": 1} and conf == {("ك", "ق"): 1}
-
-
-def test_spacing_forgiven():
-    ref = "فَلَا جُنَاحَ عَلَيْكُمْ فِيمَا فَعَلْنَ"
-    assert respace(ref, "فَلَا جُنَاحَ عَلَيْكُمْ فِي مَا فَعَلْنَ") == norm(ref)
-    assert respace("لِكَيْلَا تَحْزَنُوا", "لِكَيْ لَا تَحْزَنُوا") == norm("لِكَيْلَا تَحْزَنُوا")
-    assert respace("أَمْ شَجَرَةُ الزَّقُّومِ", "أَمْشَجَرَةُ الزَّقُّومِ") == norm("أَمْ شَجَرَةُ الزَّقُّومِ")
-    # boundary shifted, same letters and tashkeel: spacing-only too
-    assert respace("كَالَّتِي نَقَضَتْ", "كَالَّتِينَ قَضَتْ") == norm("كَالَّتِي نَقَضَتْ")
-    bad = "كَالَّتِينَ قَضَتَ"  # plus a tashkeel slip: stays an error
-    assert respace("كَالَّتِي نَقَضَتْ", bad) == norm(bad)
-    s = score([ref], ["فَلَا جُنَاحَ عَلَيْكُمْ فِي مَا فَعَلْنَ"])
-    assert s["raw"]["wer"] > 0 and s["score"]["wer"] == 0
 
 
 def test_diacritic_order_ignored():

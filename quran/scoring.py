@@ -21,8 +21,7 @@ Here:
          candidates of step 24,900 (all real by ear) the ratio was 0.57-0.98.
      Not usable (checked 2026-10-26): FastConformer greedy transcripts and forced-alignment scores. It was
      trained on ayah text too and drops repeats the ear confirms; clip duration vs reciter rate is too noisy.
-  3. spacing-only differences («فِي مَا» vs «فِيمَا», same letters and tashkeel) are forgiven in `score`.
-  4. every remaining error chunk is classified: spacing only (counted, already forgiven), tashkeel only (same
+  3. every remaining error chunk is classified: spacing only («فِي مَا» vs «فِيمَا»), tashkeel only (same
      letters), or letter (anything else, incl. missing/extra words); letter confusions are counted on
      bare letters.
 
@@ -126,9 +125,9 @@ def label_confirm(real: Optional[bool]) -> Optional[Callable[[dict], bool]]:
 
 
 def _chunks(ref_w: List[str], hyp_w: List[str]):
-    """Non-equal alignment chunks, adjacent ones merged: (ref words, hyp words, word errors, hyp start, hyp end)."""
+    """Non-equal alignment chunks, adjacent ones merged: (ref words, hyp words, word errors)."""
     if not ref_w:
-        return [([], hyp_w, len(hyp_w), 0, len(hyp_w))] if hyp_w else []
+        return [([], hyp_w, len(hyp_w))] if hyp_w else []
     al = jiwer.process_words(" ".join(ref_w), " ".join(hyp_w) if hyp_w else "").alignments[0]
     out, cur = [], None
     for c in al:
@@ -139,28 +138,16 @@ def _chunks(ref_w: List[str], hyp_w: List[str]):
             continue
         r, h = ref_w[c.ref_start_idx:c.ref_end_idx], hyp_w[c.hyp_start_idx:c.hyp_end_idx]
         n = max(len(r), len(h)) if c.type == "substitute" else len(r) + len(h)
-        cur = ((cur[0] + r, cur[1] + h, cur[2] + n, cur[3], c.hyp_end_idx) if cur
-               else (r, h, n, c.hyp_start_idx, c.hyp_end_idx))
+        cur = (cur[0] + r, cur[1] + h, cur[2] + n) if cur else (r, h, n)
     if cur:
         out.append(cur)
     return out
 
 
-def respace(ref: str, hyp: str) -> str:
-    """Forgive spacing-only differences («فِي مَا» for «فِيمَا»): such hyp chunks take the ref's words."""
-    hyp_w = norm(hyp).split()
-    out, last = [], 0
-    for r, h, _, hs, he in _chunks(norm(ref).split(), hyp_w):
-        if h and "".join(r) == "".join(h):
-            out += hyp_w[last:hs] + r
-            last = he
-    return " ".join(out + hyp_w[last:])
-
-
 def classify(ref: str, hyp: str):
     """Word errors per class and bare-letter confusion pairs (ref letter, hyp letter; '' = missing/extra)."""
     classes, conf = Counter(), Counter()
-    for r, h, n, _, _ in _chunks(norm(ref).split(), norm(hyp).split()):
+    for r, h, n in _chunks(norm(ref).split(), norm(hyp).split()):
         rs, hs = " ".join(r), " ".join(h)
         if rs.replace(" ", "") == hs.replace(" ", ""):
             classes["spacing"] += n
@@ -197,9 +184,6 @@ def score(refs: Sequence[str], hyps: Sequence[str],
         n_any, n_conf = sum(len(x[1]) for x in any_), sum(len(x[1]) for x in conf_)
         out["restart_confirmed"] = {**_wer_cer(refs, final), "restarts": n_conf,
                                     "unconfirmed_repeats": max(0, n_any - n_conf)}
-    # official score: confirmed restarts removed (when confirms given) and spacing-only differences forgiven
-    scored = [respace(r, h) for r, h in zip(refs, final)]
-    out["score"] = {**_wer_cer(refs, scored), "spacing_forgiven_clips": sum(a != b for a, b in zip(final, scored))}
     classes, conf = Counter(), Counter()
     for r, h, pc in zip(refs, final, per_clip):
         c, f = classify(r, h)
