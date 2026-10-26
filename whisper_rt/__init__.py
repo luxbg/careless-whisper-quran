@@ -1,3 +1,4 @@
+import re
 import hashlib
 import io
 import os
@@ -198,6 +199,7 @@ def load_streaming_model_for_train(
     rank: int = 8,
     extra_gran_blocks: int = 0,
     n_advisor_class: int = 4,
+    mlp_rank: int = 0,
     **kwargs: any
 ) -> StreamingWhisper:
     """
@@ -254,6 +256,8 @@ def load_streaming_model_for_train(
     whisper_dict = {k.replace("weight", "base_layer.weight") if "attn." in k and "weight" in k
                     else k.replace("bias", "base_layer.bias") if "attn." in k and "bias" in k
                     else k: v for k, v in whisper_dict.items()}
+    if mlp_rank:
+        whisper_dict = {re.sub(r"(\.mlp\.[02])\.(weight|bias)$", r"\1.base_layer.\2", k): v for k, v in whisper_dict.items()}
     
     streaming_whisper_state_dict = {**advisor_state_dict, **whisper_dict}
     
@@ -263,7 +267,8 @@ def load_streaming_model_for_train(
                              cache_gran=cache_gran, 
                              gran=gran, 
                              rank=rank, 
-                             extra_gran_blocks=extra_gran_blocks)
+                             extra_gran_blocks=extra_gran_blocks,
+                             mlp_rank=mlp_rank)
 
     model.load_state_dict(streaming_whisper_state_dict, strict=False)
 
@@ -310,7 +315,8 @@ def load_streaming_model(
     model = StreamingWhisper(dims, 
                              gran=checkpoint['cfg']['gran'], 
                              rank=checkpoint['cfg']['rank'], 
-                             extra_gran_blocks=checkpoint['cfg']['extra_gran_blocks'])
+                             extra_gran_blocks=checkpoint['cfg']['extra_gran_blocks'],
+                             mlp_rank=checkpoint['cfg'].get('mlp_rank', 0))
 
     model.load_state_dict(checkpoint['state_dict'], strict=False)
 

@@ -36,6 +36,9 @@ class Config:
     lora: bool = False
     lora_ckpt: str = None
     rank: int = 16
+    mlp_rank: int = 0
+    distill_weight: float = 0.0
+    distill_temp: float = 1.0
     gran: int = 15
     extra_gran_blocks: int = 1
     sim_stream: bool = False
@@ -101,6 +104,11 @@ def parse_cmdl():
     # LoRA 
     parser.add_argument('--lora_ckpt', type=str, help="ckpt loading (for LoRA training mode only)", default=None)
     parser.add_argument('--rank', type=int, help="LoRA rank", default=16)
+    parser.add_argument('--mlp_rank', type=int, help="LoRA rank on the MLP linears (0 = attention only)", default=0)
+    parser.add_argument('--distill_weight', type=float, default=0.0,
+                        help="--shared_encoder: weight of KL to the base model (LoRA off, full attention, whole clip) "
+                             "on tokens already heard; 0 = off")
+    parser.add_argument('--distill_temp', type=float, default=1.0, help="distillation softmax temperature")
     parser.add_argument('--gran', type=int, help="Granularity in encoder frames to calc attention on", default=15)
     parser.add_argument('--extra_gran_blocks', type=int, help="How many extra granularity blocks we add on encoder causal block matrix", default=1)
     parser.add_argument('--streaming_fraction', type=float, help="Fraction of the available streaming sample points to train on.", default=1)

@@ -63,6 +63,13 @@ class LoraLinearLayer(LightningModule):
         return self.base_layer(x) + self.lora_layer(x)
 
 
+def wrap_mlp_lora(block, mlp_rank: int):
+    """LoRA on both MLP linears (Sequential(Linear, GELU, Linear)); 0 = MLP stays frozen as-is."""
+    if mlp_rank:
+        block.mlp[0] = LoraLinearLayer(block.mlp[0], mlp_rank)
+        block.mlp[2] = LoraLinearLayer(block.mlp[2], mlp_rank)
+
+
 class LoRAMultiHeadAttention(LightningModule):
     def __init__(self, n_head, query, key, value, out, rank, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -131,7 +138,7 @@ class LoRAMultiHeadAttention(LightningModule):
 
 class StreamingAudioEncoder(AudioEncoder):
 
-    def __init__(self, n_mels, n_ctx, n_state, n_head, n_layer, cache_gran, gran, rank, extra_gran_blocks):
+    def __init__(self, n_mels, n_ctx, n_state, n_head, n_layer, cache_gran, gran, rank, extra_gran_blocks, mlp_rank=0):
         super().__init__(n_mels, n_ctx, n_state, n_head, n_layer)
 
         self.gran = gran
@@ -144,6 +151,7 @@ class StreamingAudioEncoder(AudioEncoder):
                                                 block.attn.value,
                                                 block.attn.out,
                                                 rank)
+            wrap_mlp_lora(block, mlp_rank)
 
         self.use_stream = False
         self.use_mask = False
@@ -205,7 +213,7 @@ class StreamingAudioEncoder(AudioEncoder):
         return super().forward(x)
 
 class StreamingTextDecoder(TextDecoder):
-    def __init__(self, n_vocab, n_ctx, n_state, n_head, n_layer, rank):
+    def __init__(self, n_vocab, n_ctx, n_state, n_head, n_layer, rank, mlp_rank=0):
         super().__init__(n_vocab, n_ctx, n_state, n_head, n_layer)
 
         self.n_ctx = n_ctx
@@ -225,6 +233,7 @@ class StreamingTextDecoder(TextDecoder):
                                                       block.cross_attn.value,
                                                       block.cross_attn.out,
                                                       rank)
+            wrap_mlp_lora(block, mlp_rank)
     
     def forward(self, x: Tensor, xa: Tensor, kv_cache: dict = None, dump_type: str = None, **kwargs):
         """
@@ -253,12 +262,13 @@ class StreamingTextDecoder(TextDecoder):
 
 
 class StreamingWhisper(Whisper):
-    def __init__(self, dims, cache_gran: bool = True, gran: int = 16, rank: int = 0, extra_gran_blocks: int = 0, random_masked_model: bool = False):
+    def __init__(self, dims, cache_gran: bool = True, gran: int = 16, rank: int = 0, extra_gran_blocks: int = 0, random_masked_model: bool = False, mlp_rank: int = 0):
         super().__init__(dims)
 
         self.cache_gran = cache_gran
         self.gran = gran
         self.rank = rank
+        self.mlp_rank = mlp_rank
         self.extra_gran_blocks = extra_gran_blocks
         self.random_masked_model = random_masked_model
 
@@ -277,7 +287,8 @@ class StreamingWhisper(Whisper):
             cache_gran=cache_gran,
             gran=gran,
             rank=rank,
-            extra_gran_blocks=extra_gran_blocks
+            extra_gran_blocks=extra_gran_blocks,
+            mlp_rank=mlp_rank
         )
 
         self.decoder = StreamingTextDecoder(
@@ -286,7 +297,8 @@ class StreamingWhisper(Whisper):
             self.dims.n_text_state,
             self.dims.n_text_head,
             self.dims.n_text_layer,
-            rank=rank
+            rank=rank,
+            mlp_rank=mlp_rank
         )
 
         # Advisor params - Dropped.

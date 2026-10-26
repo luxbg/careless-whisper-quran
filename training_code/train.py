@@ -142,6 +142,9 @@ if __name__ == "__main__":
         lora=args.lora,
         lora_ckpt=args.lora_ckpt,
         rank=args.rank,
+        mlp_rank=args.mlp_rank,
+        distill_weight=args.distill_weight,
+        distill_temp=args.distill_temp,
         gran=args.gran,
         extra_gran_blocks=args.extra_gran_blocks,
         sim_stream=args.simulate_stream,
@@ -194,7 +197,7 @@ if __name__ == "__main__":
         cfg.name += f"_random-masking{cfg.slices_num}"
 
     if cfg.lora and cfg.streaming_train:
-        dir_name = f"LoRA_streamed_whisper_{Path(cfg.size).stem}_{'-'.join(cfg.dataset)}_{effective_bsize}_{cfg.name}{lr_addition}_r{cfg.rank}_g{cfg.gran}_eg{cfg.extra_gran_blocks}_top{cfg.top_k}_full-stream{cfg.streaming_train}_random-order{cfg.streaming_random}_fraction{cfg.streaming_fraction}"
+        dir_name = f"LoRA_streamed_whisper_{Path(cfg.size).stem}_{'-'.join(cfg.dataset)}_{effective_bsize}_{cfg.name}{lr_addition}_r{cfg.rank}{f"-mlp{cfg.mlp_rank}" if cfg.mlp_rank else ""}{f"_kd{cfg.distill_weight:g}" if cfg.distill_weight else ""}_g{cfg.gran}_eg{cfg.extra_gran_blocks}_top{cfg.top_k}_full-stream{cfg.streaming_train}_random-order{cfg.streaming_random}_fraction{cfg.streaming_fraction}"
         project_name = "lora"
     
     # Run trainer

@@ -219,9 +219,11 @@ class AlignedTextGridDatasetLMDB(torch.utils.data.Dataset):
                  n_mels: int = 80,
                  multilingual: bool = False,
                  separator='\t',
-                 split='train'):
+                 split='train',
+                 teacher_mel: bool = False):
         super().__init__()
 
+        self.teacher_mel = teacher_mel  # also return the plain (non-streamed) log-mel for the distillation teacher
         self.tokenizer = tokenizer if tokenizer else whisper_rt.tokenizer.get_tokenizer(True, language="en", task="transcribe")
         print("Reading ds")
         self.ds_df = pd.concat([pd.read_csv(path, sep=separator) for path in ds_path], ignore_index=True)
@@ -321,10 +323,13 @@ class AlignedTextGridDatasetLMDB(torch.utils.data.Dataset):
         
         assert len(endpoints) == len(labels) == len(text)
 
-        return dict(input_ids=mel,
-                    dec_input_ids=torch.tensor(text),
-                    labels=torch.tensor(labels),
-                    endpoints=torch.tensor(endpoints))
+        out = dict(input_ids=mel,
+                   dec_input_ids=torch.tensor(text),
+                   labels=torch.tensor(labels),
+                   endpoints=torch.tensor(endpoints))
+        if self.teacher_mel:
+            out["teacher_input_ids"] = whisper_rt.log_mel_spectrogram(audio, self.n_mels)
+        return out
 
 ### Taken from Eyal Cohen's TEDLIUM loader ###
 

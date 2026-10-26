@@ -72,6 +72,8 @@ class LoRAWhisperDataCollatorWithPadding:
         batch = {k: v.detach() for k, v in batch.items()}
 
         batch["input_ids"] = input_ids.squeeze(1)
+        if "teacher_input_ids" in features[0]:
+            batch["teacher_input_ids"] = torch.stack([f["teacher_input_ids"] for f in features])
 
         return batch
 

@@ -33,7 +33,8 @@ def load_trained(base_pt: Path, lora_ckpt: Optional[Path], device: str = "cpu") 
         cfg.update(ckpt.get("cfg", {}))
         lora_state = {k.removeprefix("model."): v for k, v in ckpt["state_dict"].items()}
     model = whisper_rt.load_streaming_model_for_train(
-        str(base_pt), rank=cfg["rank"], gran=cfg["gran"], extra_gran_blocks=cfg["extra_gran_blocks"], device="cpu"
+        str(base_pt), rank=cfg["rank"], gran=cfg["gran"], extra_gran_blocks=cfg["extra_gran_blocks"],
+        mlp_rank=cfg.get("mlp_rank", 0), device="cpu"
     )
     if lora_state:
         missing = [k for k in lora_state if k not in model.state_dict()]

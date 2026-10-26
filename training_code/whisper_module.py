@@ -10,6 +10,7 @@ import whisper_rt
 import whisper_rt.tokenizer as whisper_tokenizer
 
 from torch import nn, Tensor
+import torch.nn.functional as F
 from samplers import BucketBatchSampler
 from torch.optim.adamw import AdamW
 from training_code.utils import Config
@@ -182,6 +183,7 @@ class LoRAStreamedWhisper(WhisperCustomModel):
                                                                                     rank=rank,
                                                                                     gran=enc_emb_gran,
                                                                                     extra_gran_blocks=enc_context,
+                                                                                    mlp_rank=cfg.mlp_rank,
                                                                                     )
         else:
             self.model: StreamingWhisper = whisper_rt.load_streaming_model(cfg.size, cfg.gran * 20)
@@ -390,6 +392,9 @@ class LoRAStreamedWhisper(WhisperCustomModel):
         dec_input_ids = batch["dec_input_ids"].long()
         endpoints = batch["endpoints"]
 
+        train = step == "train"
+        teacher = self._teacher_logprobs(batch["teacher_input_ids"], dec_input_ids) if train and self.cfg.distill_weight else None
+
         sample_points, mask_value = self._get_sample_points_random_mask(endpoints)
         mask_value = mask_value.to(input_ids.device)
         last = sample_points[-1]
@@ -399,16 +404,25 @@ class LoRAStreamedWhisper(WhisperCustomModel):
         # 30 slices x batch x tokens x 51,866 held at once OOMed a 24 GB card), collecting the
         # gradient on a detached copy of the encoder output, then push that through the encoder once.
         # Same gradients as backward on the mean loss.
-        train = step == "train"
         if train:
             optimizer = self.optimizers()
             optimizer.zero_grad()
         feats = audio_features.detach().requires_grad_(train)
         loss = torch.zeros((), device=input_ids.device)
+        kd_total = torch.zeros((), device=input_ids.device)
         for i in sample_points:
             out = self.model.decoder(dec_input_ids, feats[:, :i], dump_type="None")
             frame_labels = self._calc_labels(labels, endpoints, i)
             slice_loss = self.loss_fn(out.view(-1, out.size(-1)), frame_labels.view(-1)) / len(sample_points)
+            if teacher is not None:
+                # only tokens whose audio the student has heard; the forced eot has no teacher counterpart
+                heard = (frame_labels == labels) & (frame_labels != -100)
+                if heard.any():
+                    T = self.cfg.distill_temp
+                    kd = F.kl_div(F.log_softmax(out[heard].float() / T, -1), teacher[heard],
+                                  log_target=True, reduction="batchmean") * T * T
+                    slice_loss = slice_loss + self.cfg.distill_weight * kd / len(sample_points)
+                    kd_total = kd_total + kd.detach() / len(sample_points)
             if train:
                 self.manual_backward(slice_loss)
             loss = loss + slice_loss.detach()
@@ -420,9 +434,21 @@ class LoRAStreamedWhisper(WhisperCustomModel):
                 self.clip_gradients(optimizer, gradient_clip_val=self.cfg.grad_clip, gradient_clip_algorithm="norm")
             optimizer.step()
             self.log("train/lr", optimizer.param_groups[0]["lr"], on_step=True, logger=True)
+            if teacher is not None:
+                self.log("train/kd", kd_total, on_step=True, logger=True)
             if self.cfg.lr_schedule == "cosine":
                 self.lr_schedulers().step()
         return loss
+
+    @torch.no_grad()
+    def _teacher_logprobs(self, mel: Tensor, dec_input_ids: Tensor) -> Tensor:
+        """The frozen base model (LoRA off, full attention) on the whole clip, teacher-forced on the labels."""
+        self.model._turn_off_lora()
+        try:
+            out = self.model.decoder(dec_input_ids, self.model.encoder._no_mask_forward(mel), dump_type="None")
+        finally:
+            self.model._turn_on_lora()
+        return F.log_softmax(out.float() / self.cfg.distill_temp, -1)
 
     def _forward_step(self, batch, step):
         input_ids = batch["input_ids"]
@@ -522,7 +548,8 @@ class LoRAStreamedWhisper(WhisperCustomModel):
         print(f"Stream simulation mode: {self.simulate_stream}")
         
         if self.full_stream and not self.cfg.self_supervision:
-            return AlignedTextGridDatasetLMDB(ds_path=ds_path, lmdb_paths=self.lmdb_paths, tokenizer=self.tokenizer, get_streamed_mel=True, gran=self.enc_emb_gran, extra_gran_blocks=self.enc_context, n_mels=self.model.dims.n_mels, multilingual=self.cfg.multilingual)
+            return AlignedTextGridDatasetLMDB(ds_path=ds_path, lmdb_paths=self.lmdb_paths, tokenizer=self.tokenizer, get_streamed_mel=True, gran=self.enc_emb_gran, extra_gran_blocks=self.enc_context, n_mels=self.model.dims.n_mels, multilingual=self.cfg.multilingual,
+                                               teacher_mel=bool(self.cfg.distill_weight) and split == "train")
         
         return WAVsDataset(ds_path=ds_path, tokenizer=self.tokenizer, get_streamed_mel=self.simulate_stream)
     
@@ -588,5 +615,5 @@ class LoRAStreamedWhisper(WhisperCustomModel):
         checkpoint["dims"] = self.model.dims.__dict__
         # base weights are frozen and reloaded from --size: keep checkpoints ~LoRA-sized (MBs, not 3 GB)
         checkpoint["state_dict"] = {k: v for k, v in checkpoint["state_dict"].items() if "lora" in k}
-        checkpoint["cfg"] = {"gran": self.enc_emb_gran, "rank": self.rank, "extra_gran_blocks": self.enc_context,
+        checkpoint["cfg"] = {"gran": self.enc_emb_gran, "rank": self.rank, "mlp_rank": self.model.mlp_rank, "extra_gran_blocks": self.enc_context,
                              "base_model": self.model_name, "random_masking": self.cfg.random_masking, "lang": self.lang}
