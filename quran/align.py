@@ -141,6 +141,13 @@ class FastConformerAligner:
         length = np.array([x.shape[2]], dtype=np.int64)
         return self.session.run(["logprobs"], {"audio_signal": x, "length": length})[0][0]
 
+    def transcribe(self, audio: np.ndarray) -> str:
+        """Greedy CTC transcript (assimilated spelling). Independent of Whisper: used to check whether
+        the audio really contains a repeat before scoring forgives one."""
+        ids = self.log_probs(audio).argmax(axis=-1)
+        keep = [int(t) for k, t in enumerate(ids) if t != BLANK_ID and (k == 0 or t != ids[k - 1])]
+        return self.sp.decode(keep)
+
     def word_spans(self, audio: np.ndarray, text: str):
         """One WordSpan per whitespace word of `text` (assimilated spelling), plus
         the path score. Word end = end of its last emitted token."""
