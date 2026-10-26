@@ -134,7 +134,7 @@ footer{margin-top:24px;color:var(--muted);font-size:12px}
     <div class="sub" style="margin-top:6px">Every command Claude ran on the box, from runs-box/session.log on the Mac.</div>
   </section>
 
-  <footer>Box → vast/status_json.py → vast/dashboard_poll.sh (Mac, every 10 s). Logs also sync to HF results/optA-pilot/ every 5 min.</footer>
+  <footer>Box → vast/status_json.py every 2 s over one SSH stream → vast/live_server.py → WebSocket. Logs also sync to HF results/optA-pilot/ every 5 min.</footer>
 </div>
 <script>
 const $=id=>document.getElementById(id);
@@ -155,11 +155,24 @@ function cls(w){const p=w*128;return p<=1?"good":p<=3?"warn":"bad"}
 const done=w=>`<div class="wer ${cls(w)}">${pct(w)}</div><div class="page ${cls(w)}">≈ ${(w*128).toFixed(1)} words/page</div>`;
 function cell(r){if(!r)return'<span class="cer">after training</span>';if(r.state==="done")return done(r.wer)+`<div class="cer">CER ${pct(r.cer)}</div>`;
   if(r.state==="error")return'<span class="bad">error</span>';return `<span class="pill">running</span><div class="cer" style="margin-top:6px">${r.n}/${r.total??"?"} · CER so far ${r.cer!=null?pct(r.cer):"–"}</div>`}
-async function tick(){
+const D={status:null,billing:null,session:null};let ws=null,wsOpen=false;
+function connect(){
+  try{ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws")}catch(e){return}
+  ws.onopen=()=>{wsOpen=true};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);D[m.kind]=m.data;if(m.kind==="status")push(hist.cpu,m.data.sys?.cpu_pct),push(hist.gpu,+(m.data.sys?.gpu||[])[1]);render()};
+  ws.onclose=()=>{wsOpen=false;setTimeout(connect,3000)};
+}
+async function poll(){ // fallback when the WebSocket is down (e.g. plain http.server)
+  if(wsOpen)return;
+  const r=await Promise.all(["status","billing","session"].map(f=>fetch(f+".json?"+Date.now()).then(r=>r.json()).catch(()=>null)));
+  [D.status,D.billing,D.session]=r;if(D.status)push(hist.cpu,D.status.sys?.cpu_pct),push(hist.gpu,+(D.status.sys?.gpu||[])[1]);render();
+}
+function tick(){render()}
+function render(){
   try{
-    const [s,b,se]=await Promise.all(["status.json","billing.json","session.json"].map(f=>fetch(f+"?"+Date.now()).then(r=>r.json()).catch(()=>null)));
+    const s=D.status,b=D.billing,se=D.session;
     if(!s)throw 0;
-    const age=Date.now()/1000-s.time;$("dot").className="dot"+(age>60?" stale":"");$("updated").textContent=`updated ${Math.round(age)} s ago`;
+    const age=Date.now()/1000-s.time;$("dot").className="dot"+(age>30?" stale":"");$("updated").textContent=`${wsOpen?"live":"polling"} · ${Math.round(age)} s ago`;
     // overview
     const t=s.train,M=s.max_steps||1500;
     if(t&&t.step){$("step").innerHTML=`${t.step}<small> / ${M}</small>`;$("stepBar").style.width=(t.step/M*100)+"%";
@@ -181,7 +194,6 @@ async function tick(){
     setTerm($("term"),(s.logs||{})[curLog]||["(empty)"]);
     // system
     const y=s.sys;if(y){
-      push(hist.cpu,y.cpu_pct);push(hist.gpu,gu);
       $("cpu").innerHTML=`${(y.cpu_pct??0).toFixed(0)}<small>%</small>`;$("cpuBar").style.width=(y.cpu_pct??0)+"%";$("cpuSub").textContent=`${y.cores} cores · load ${y.load.map(x=>x.toFixed(1)).join(" ")}`;spark("cpuSpark",hist.cpu,100);
       const rp=y.ram_used/y.ram_total*100;$("ram").innerHTML=`${gb(y.ram_used)}`;$("ramBar").style.width=rp+"%";$("ramSub").textContent=`of ${gb(y.ram_total)} · ${rp.toFixed(0)}%`;
       const dp=y.disk_used/y.disk_total*100;$("disk").innerHTML=`${gb(y.disk_used)}`;$("diskBar").style.width=dp+"%";$("diskSub").textContent=`of ${gb(y.disk_total)} · ${dp.toFixed(0)}%`;
@@ -195,7 +207,7 @@ async function tick(){
     if(se)setTerm($("session"),se.lines||[]);
   }catch(e){$("dot").className="dot stale";$("updated").textContent="waiting for data…"}
 }
-tick();setInterval(tick,10000);
+connect();poll();setInterval(poll,10000);setInterval(()=>{if(D.status){const a=Date.now()/1000-D.status.time;$("updated").textContent=`${wsOpen?"live":"polling"} · ${Math.round(a)} s ago`;$("dot").className="dot"+(a>30?" stale":"")}},1000);
 </script>
 </body>
 </html>
