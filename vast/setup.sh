@@ -20,6 +20,9 @@ else
   cp requirements-quran.txt /tmp/req.txt
 fi
 "$PY" -m pip install -q --upgrade pip
+# keep the image's CUDA torch: a dependency pulling a newer torch would need a newer driver than some hosts have
+"$PY" -c "import torch, torchaudio; print(f'torch=={torch.__version__}\ntorchaudio=={torchaudio.__version__}')" > /tmp/torch-pin.txt 2>/dev/null \
+  && export PIP_CONSTRAINT=/tmp/torch-pin.txt
 "$PY" -m pip install -q -r /tmp/req.txt hf_transfer "huggingface_hub[cli]" "brotli>=1.2"  # .venv/bin/hf for logs sync + data
 
 "$PY" - <<'PYEOF'
