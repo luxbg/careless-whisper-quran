@@ -31,6 +31,7 @@ tmux new-session -d -s gpu "nvidia-smi --query-gpu=timestamp,utilization.gpu,mem
 tmux new-session -d -s hfsync "while true; do $ROOT/.venv/bin/hf upload $HF_REPO $ROOT/runs results/optA-pilot --private --include '*.log' --include '*.json' --include '*.txt' --include '*.tsv' --include '*.csv' --commit-message 'optA pilot sync' >> $ROOT/runs/hf_sync.log 2>&1 && echo synced \$(date -u +%FT%TZ) >> $ROOT/runs/hf_sync.log; [ -f $ROOT/runs/PILOT-DONE ] && exit 0; sleep 300; done" 2>/dev/null || true
 
 if [ ! -f runs/PREP-DONE ]; then
+  [ -f "$PREPARED_DIR/train.tsv" ] && log "prep: EveryAyah already here" || {
   log "prep: EveryAyah from HF (already aligned; val, test, $EA_RECITERS)"
   mkdir -p "$PREPARED_DIR" && (cd "$PREPARED_DIR"
     "$ROOT/.venv/bin/hf" download Luxbg/quran-everyayah-aligned validation.tar test.tar meta/validation.tsv meta/test.tsv meta/train.tsv \
@@ -38,12 +39,14 @@ if [ ! -f runs/PREP-DONE ]; then
     for t in validation.tar test.tar train/*.tar; do tar xf "$t" && rm "$t"; done
     cp meta/validation.tsv validation.tsv; cp meta/test.tsv test.tsv
     "$PY" -c "import pandas as pd, sys; d = pd.read_csv('meta/train.tsv', sep='\t'); d = d[d.reciter.isin(sys.argv[1:])]; d.to_csv('train.tsv', sep='\t', index=False); print('EA train', len(d))" $EA_RECITERS
-    find train -name '*.flac' | wc -l) 2>&1 | tee runs/prep-everyayah.log
+    find train -name '*.flac' | wc -l) 2>&1 | tee runs/prep-everyayah.log; }
+  # HF resets connections now and then; prepare_muaalem resumes from its finished per-file manifests
+  muaalem() { for a in 1 2 3 4 5 6; do "$PY" -m quran.prepare_muaalem --out "$PREPARED_MUAALEM_DIR" --fc-model-dir "$FC_DIR" --workers 16 "$@" && return 0; log "prepare_muaalem attempt $a failed, retrying"; sleep 30; done; return 1; }
   log "prep: Muaalem unseen reciters"
-  "$PY" -m quran.prepare_muaalem --out "$PREPARED_MUAALEM_DIR" --fc-model-dir "$FC_DIR" --workers 16 --moshafs 5.0 13.0 --sample 12 4 2>&1 | tee runs/prep-unseen.log
+  muaalem --moshafs 5.0 13.0 --sample 12 4 2>&1 | tee -a runs/prep-unseen.log
   log "prep: Muaalem seen reciters"
   SEEN=$("$PY" -c "from quran.prepare_muaalem import STYLE; print(' '.join(m for m in STYLE if m not in ('5.0','13.0')))")
-  "$PY" -m quran.prepare_muaalem --out "$PREPARED_MUAALEM_DIR" --fc-model-dir "$FC_DIR" --workers 16 --moshafs $SEEN --sample 16 2 2>&1 | tee runs/prep-seen.log
+  muaalem --moshafs $SEEN --sample 16 2 2>&1 | tee -a runs/prep-seen.log
   "$PY" - <<'PYEOF'
 import os, pandas as pd
 for d, splits in ((os.environ["PREPARED_DIR"], ("train", "validation", "test")),
