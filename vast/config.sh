@@ -5,6 +5,7 @@ BASE_PT=$ROOT/models/quran-turbo.pt   # converted by setup.sh
 export PREPARED_DIR=$ROOT/prepared
 export EVERYAYAH_DELETE_SHARDS=1      # delete each parquet shard after it's converted
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+export PYTHONUNBUFFERED=1             # logs piped through tee show up live
 PY=$ROOT/.venv/bin/python
 
 # Pilot = every 7th train clip (~24k clips, ~120 h); eval splits subsampled 10x (~2k clips each).
