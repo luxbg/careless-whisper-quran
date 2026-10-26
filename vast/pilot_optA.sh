@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# On the box: option A pilot (docs/plan-muaalem.md). Runs in tmux "pilot"; every step logs to runs/<step>.log,
+# GPU use to runs/gpu.log, and runs/ (logs, metrics, evals) syncs to the private HF repo under
+# results/optA-pilot/ every 5 min (needs `hf auth login`, done by the user).
+#   1. prep: EveryAyah pilot (train every 7th, val/test every 10th); Muaalem seen reciters 16 row groups x
+#      every 2nd per mushaf (train/validation by hash) + unseen reciters (5.0, 13.0) same sample as the baseline
+#   2. train from base: LoRA r128 attention + MLP, KL to the base model, cosine, MAX_STEPS steps
+#   3. eval final ckpt streaming 300 ms on unseen Muaalem + EveryAyah test 300 (same sets as the baseline)
+# Usage: vast/pilot_optA.sh            (attach: tmux attach -t pilot)
+set -euo pipefail
+source "$(dirname "$0")/config.sh"
+cd "$ROOT"
+HF_REPO=${HF_REPO:-Luxbg/quran-turbo-streaming-lora}
+MAX_STEPS=${MAX_STEPS:-3000}
+export PREPARED_MUAALEM_DIR=$ROOT/prepared-muaalem
+DEC=(--look-back 8 --max-tokens 8)
+GROUP_BY=(--group-by moshaf_id style reciter)
+
+if [ -z "${TMUX:-}" ]; then
+  mkdir -p runs
+  tmux new-session -d -s pilot "bash $0 2>&1 | tee -a $ROOT/runs/pilot.log" 2>/dev/null || echo "already running"
+  echo "pilot in tmux 'pilot'; log runs/pilot.log"; exit 0
+fi
+log() { echo "[$(date -u +%FT%TZ)] $*"; }
+
+{ git rev-parse HEAD 2>/dev/null || echo "no git"; nvidia-smi; "$PY" -m pip freeze; } > runs/env.txt 2>&1
+tmux new-session -d -s gpu "nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used,power.draw --format=csv -l 60 >> $ROOT/runs/gpu.log" 2>/dev/null || true
+tmux new-session -d -s hfsync "while true; do $ROOT/.venv/bin/hf upload $HF_REPO $ROOT/runs results/optA-pilot --private --include '*.log' --include '*.json' --include '*.txt' --include '*.tsv' --include '*.csv' --commit-message 'optA pilot sync' >> $ROOT/runs/hf_sync.log 2>&1 && echo synced \$(date -u +%FT%TZ) >> $ROOT/runs/hf_sync.log; [ -f $ROOT/runs/PILOT-DONE ] && exit 0; sleep 300; done" 2>/dev/null || true
+
+if [ ! -f runs/PREP-DONE ]; then
+  log "prep: EveryAyah pilot"
+  bash vast/prep.sh pilot 2>&1 | tee runs/prep-everyayah.log
+  log "prep: Muaalem unseen reciters"
+  "$PY" -m quran.prepare_muaalem --out "$PREPARED_MUAALEM_DIR" --fc-model-dir "$FC_DIR" --workers 16 --moshafs 5.0 13.0 --sample 12 4 2>&1 | tee runs/prep-unseen.log
+  log "prep: Muaalem seen reciters"
+  SEEN=$("$PY" -c "from quran.prepare_muaalem import STYLE; print(' '.join(m for m in STYLE if m not in ('5.0','13.0')))")
+  "$PY" -m quran.prepare_muaalem --out "$PREPARED_MUAALEM_DIR" --fc-model-dir "$FC_DIR" --workers 16 --moshafs $SEEN --sample 16 2 2>&1 | tee runs/prep-seen.log
+  "$PY" - <<'PYEOF'
+import os, pandas as pd
+for d, splits in ((os.environ["PREPARED_DIR"], ("train", "validation", "test")),
+                  (os.environ["PREPARED_MUAALEM_DIR"], ("train", "validation", "test_unseen"))):
+    for s in splits:
+        t = pd.read_csv(f"{d}/{s}.tsv", sep="\t"); print(d, s, len(t), "clips", round(t.duration.sum() / 3600, 1), "h")
+PYEOF
+  cp "$PREPARED_MUAALEM_DIR"/*.tsv runs/ 2>/dev/null || true
+  touch runs/PREP-DONE
+fi
+
+log "train: r128 + mlp128, kd 1, $MAX_STEPS steps"
+for attempt in 1 2 3; do
+  if "$PY" training_code/train.py "${TRAIN_ARGS[@]}" --name optA-pilot --epochs 1 \
+      --dataset EVERYAYAH-ALIGNED MUAALEM-ALIGNED --rank 128 --mlp_rank 128 --distill_weight 1 \
+      --lr_schedule cosine --warmup_steps 200 --max_steps "$MAX_STEPS" --bucket_batches \
+      --ckpt_every_n_steps 500 --val_check_interval 1000 --limit_val_batches 50 --top_k 1 2>&1 | tee -a runs/train.log; then
+    break
+  fi
+  log "train attempt $attempt failed"; sleep 30
+done
+find runs -name metrics.csv -exec cp {} runs/metrics.csv \; 2>/dev/null || true
+CKPT=$(ls -t $(find runs -path '*steps_checkpoint*' -name 'steps-checkpoint-step=*.ckpt') | head -1)
+log "eval: $CKPT"
+
+E="$PY -m quran.eval_streaming --base $BASE_PT --device cuda --limit 0 --progress-every 50 --lora $CKPT --chunk-ms 300"
+$E "${DEC[@]}" --tsv "$PREPARED_MUAALEM_DIR/test_unseen.tsv" "${GROUP_BY[@]}" --out runs/optA-300-unseen.json > runs/optA-300-unseen.log 2>&1 &
+P1=$!
+$E "${DEC[@]}" --tsv "$PREPARED_DIR/test.tsv" --limit 300 --group-by reciter --out runs/optA-300-everyayah.json > runs/optA-300-everyayah.log 2>&1 &
+P2=$!
+FAIL=0
+for p in $P1 $P2; do wait $p || FAIL=1; done
+"$PY" - "$CKPT" <<'PYEOF' > runs/export-check.log 2>&1 || FAIL=1
+import sys, torch
+from pathlib import Path
+from quran.streaming_io import load_trained, merged_state_dict
+sd = torch.load("models/quran-turbo.pt", map_location="cpu", weights_only=False)
+sd = sd.get("model_state_dict", sd.get("state_dict"))
+ms = merged_state_dict(load_trained(Path("models/quran-turbo.pt"), Path(sys.argv[1])))
+print("merged == base layout:", set(ms) == set(sd))
+PYEOF
+log "pilot done (fail=$FAIL)"
+touch runs/PILOT-DONE
