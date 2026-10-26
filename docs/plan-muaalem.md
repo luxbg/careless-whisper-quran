@@ -82,3 +82,28 @@ Train on `obadx/muaalem-annotated-v3` only (TLOG explicitly out of scope for now
 ## Unresolved questions
 
 - GPU + budget (comparison table given; user to pick, needs Vast top-up).
+
+## Baseline results (2026-10-26, RTX 4090, ~$1.05; results/muaalem-baseline/ on HF, runs-box/results/ locally)
+
+WER with diacritics, restart-confirmed. Unseen = Amer + Al-Akhdar (577 segments), seen = 25 mushafs (1,285).
+
+| Set | Base offline | 24.9k offline (whole clip) | 24.9k 600 ms | 24.9k 300 ms |
+|---|---|---|---|---|
+| Unseen | 0.47% | 3.43% | 2.42% | 3.31% |
+| Seen Muaalem | 0.82% | 4.62% | 3.15% | (stopped, CER ~0.87%) |
+| EveryAyah test | 0.81% | – | 3.32% | 4.62% |
+
+- Base model already ~0.6-1 wrong word/page; the gap is the causal model itself (whole-clip decode is no better).
+- Errors are mostly letters (114/141 at 300 ms unseen): alef ±, ى→ا, ن→ل/م, ك→ق, ذ→د. 24.9k is weak on mujawad/hadr (6-7% @600 ms vs 2.8% murattal).
+
+## New direction (user, 2026-10-26): option A
+
+Retrain from the base model (not 24.9k): LoRA rank 64 on attention + MLP, distillation from the base model's
+whole-clip token distributions + label CE, EveryAyah + Muaalem (unseen reciters held out), cosine schedule,
+up to 3 epochs with early stop on unseen 300 ms WER, RTX 5090 (24+ CPU cores). Pilot (~3k steps) first.
+Phone cost unchanged (LoRA merged at export). Option B (full fine-tune, 48-80 GB GPU) if A stalls above ~1.5%.
+
+## Unresolved questions (option A)
+
+- Budget ceiling for the full run (~$50 on a 5090 for 3 epochs)?
+- Keep 300 ms chunks only, or also train/evaluate 600 ms?
