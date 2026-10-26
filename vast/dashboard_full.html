@@ -132,7 +132,7 @@ const pct=x=>(x*100).toFixed(2)+"%", gb=b=>(b/2**30).toFixed(b<10*2**30?1:0)+" G
 const esc=t=>t.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 const fmt=l=>{l=esc(l);if(/error|traceback|failed|exception/i.test(l))return `<span class="er">${l}</span>`;return l.replace(/^(\[[\d\-T:]+Z\])/,'<span class="ts">$1</span>')};
 const hist={cpu:[],gpu:[],loss:[]};
-function spark(id,arr,max){const n=arr.length;if(n<2)return;const m=max??Math.max(...arr)*1.1||1;
+function spark(id,arr,max){const n=arr.length;if(n<2)return;const m=max??(Math.max(...arr)*1.1||1);
   $(id).querySelector("polyline").setAttribute("points",arr.map((v,i)=>`${(i/(n-1)*100).toFixed(1)},${(40-v/m*38).toFixed(1)}`).join(" "))}
 function push(a,v){if(v==null||isNaN(v))return;a.push(v);if(a.length>180)a.shift()}
 function setTerm(el,lines){const atEnd=el.scrollTop+el.clientHeight>=el.scrollHeight-30;el.innerHTML=lines.map(fmt).join("\n");if(atEnd)el.scrollTop=el.scrollHeight}
