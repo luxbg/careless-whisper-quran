@@ -152,7 +152,11 @@ class FastConformerAligner:
         """One WordSpan per whitespace word of `text` (assimilated spelling), plus
         the path score. Word end = end of its last emitted token."""
         logprobs = self.log_probs(audio)
-        token_ids = self.sp.encode(normalize_tashkeel_order(text), out_type=int)
+        # dagger alef (U+0670) is not in the vocab: it encoded as <unk>, a token the model never emits,
+        # which cost every word with it (الرَّحْمَٰنِ, ذَٰلِكَ...) a misplaced frame and ~0.8 of path score
+        token_ids = self.sp.encode(normalize_tashkeel_order(text.replace("\u0670", "")), out_type=int)
+        if self.sp.unk_id() in token_ids:
+            raise ValueError(f"<unk> token in alignment text: {text!r}")
         pieces = [self.sp.id_to_piece(i) for i in token_ids]
         spans, score = ctc_token_spans(logprobs, token_ids)
 
