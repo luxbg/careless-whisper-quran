@@ -2,7 +2,7 @@
 # On the box: option A pilot (docs/plan-muaalem.md). Runs in tmux "pilot"; every step logs to runs/<step>.log,
 # GPU use to runs/gpu.log, and runs/ (logs, metrics, evals) syncs to the private HF repo under
 # results/optA-pilot/ every 5 min (needs `hf auth login`, done by the user).
-#   1. prep: EveryAyah pilot (train every 7th, val/test every 10th); Muaalem seen reciters 16 row groups x
+#   1. prep: EveryAyah already aligned from HF (val, test, EA_RECITERS train); Muaalem seen reciters 16 row groups x
 #      every 2nd per mushaf (train/validation by hash) + unseen reciters (5.0, 13.0) same sample as the baseline
 #   2. train from base: LoRA r128 attention + MLP, KL to the base model, MAX_STEPS steps; optimizer settings
 #      as the base model's own LoRA (naazimsnh02 card): LR 5e-5, cosine, warmup 500, dropout 0.05, batch 24
@@ -13,6 +13,8 @@ source "$(dirname "$0")/config.sh"
 cd "$ROOT"
 HF_REPO=${HF_REPO:-Luxbg/quran-turbo-streaming-lora}
 MAX_STEPS=${MAX_STEPS:-1500}
+# pilot EveryAyah slice: 6 whole reciters (~1 GB each) from the aligned HF dataset; downloads are billed per GB on Vast
+EA_RECITERS=${EA_RECITERS:-"minshawi muhammad_jibreel nasser_alqatami saood_ash-shuraym yasser_ad-dussary muhsin_al_qasim"}
 export PREPARED_MUAALEM_DIR=$ROOT/prepared-muaalem
 DEC=(--look-back 8 --max-tokens 8)
 GROUP_BY=(--group-by moshaf_id style reciter)
@@ -29,8 +31,14 @@ tmux new-session -d -s gpu "nvidia-smi --query-gpu=timestamp,utilization.gpu,mem
 tmux new-session -d -s hfsync "while true; do $ROOT/.venv/bin/hf upload $HF_REPO $ROOT/runs results/optA-pilot --private --include '*.log' --include '*.json' --include '*.txt' --include '*.tsv' --include '*.csv' --commit-message 'optA pilot sync' >> $ROOT/runs/hf_sync.log 2>&1 && echo synced \$(date -u +%FT%TZ) >> $ROOT/runs/hf_sync.log; [ -f $ROOT/runs/PILOT-DONE ] && exit 0; sleep 300; done" 2>/dev/null || true
 
 if [ ! -f runs/PREP-DONE ]; then
-  log "prep: EveryAyah pilot"
-  bash vast/prep.sh pilot 2>&1 | tee runs/prep-everyayah.log
+  log "prep: EveryAyah from HF (already aligned; val, test, $EA_RECITERS)"
+  mkdir -p "$PREPARED_DIR" && (cd "$PREPARED_DIR"
+    "$ROOT/.venv/bin/hf" download Luxbg/quran-everyayah-aligned validation.tar test.tar meta/validation.tsv meta/test.tsv meta/train.tsv \
+      $(for r in $EA_RECITERS; do echo train/$r.tar; done) --repo-type dataset --local-dir . 2>&1 | tail -2
+    for t in validation.tar test.tar train/*.tar; do tar xf "$t" && rm "$t"; done
+    cp meta/validation.tsv validation.tsv; cp meta/test.tsv test.tsv
+    "$PY" -c "import pandas as pd, sys; d = pd.read_csv('meta/train.tsv', sep='\t'); d = d[d.reciter.isin(sys.argv[1:])]; d.to_csv('train.tsv', sep='\t', index=False); print('EA train', len(d))" $EA_RECITERS
+    find train -name '*.flac' | wc -l) 2>&1 | tee runs/prep-everyayah.log
   log "prep: Muaalem unseen reciters"
   "$PY" -m quran.prepare_muaalem --out "$PREPARED_MUAALEM_DIR" --fc-model-dir "$FC_DIR" --workers 16 --moshafs 5.0 13.0 --sample 12 4 2>&1 | tee runs/prep-unseen.log
   log "prep: Muaalem seen reciters"

@@ -5,7 +5,7 @@
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OUT=$REPO/hf_work/dashboard
 mkdir -p "$OUT"
-cp "$REPO/vast/dashboard.html" "$OUT/index.html"
+cp "$REPO/vast/${DASH:-dashboard_pilot.html}" "$OUT/index.html"   # DASH=dashboard.html for the baseline view
 read -r ID PORT HOST < "$REPO/runs-box/BOX"
 i=0
 while true; do

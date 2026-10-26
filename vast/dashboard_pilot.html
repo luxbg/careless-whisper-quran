@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Option A Pilot</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#14161a;--muted:#6b7280;--line:#e5e7eb;--accent:#0f766e;--accent2:#14b8a6;--warn:#b45309;--bad:#b91c1c;--good:#15803d;--bar:#e6f4f1}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1115;--card:#171a21;--fg:#e8eaed;--muted:#9aa3ae;--line:#262b35;--accent:#2dd4bf;--accent2:#5eead4;--warn:#f59e0b;--bad:#f87171;--good:#4ade80;--bar:#12302c}}
+:root[data-theme=dark]{--bg:#0f1115;--card:#171a21;--fg:#e8eaed;--muted:#9aa3ae;--line:#262b35;--accent:#2dd4bf;--accent2:#5eead4;--warn:#f59e0b;--bad:#f87171;--good:#4ade80;--bar:#12302c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:20px 16px 40px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+h1{font-size:20px;margin:0;font-weight:650;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13px}
+.live{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--good);box-shadow:0 0 0 0 var(--good);animation:p 2s infinite}
+.dot.stale{background:var(--warn);animation:none}
+@keyframes p{0%{box-shadow:0 0 0 0 rgba(21,128,61,.5)}70%{box-shadow:0 0 0 8px rgba(21,128,61,0)}100%{box-shadow:0 0 0 0 rgba(21,128,61,0)}}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+@media(max-width:760px){.grid{grid-template-columns:repeat(2,1fr)}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.k{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.v{font-size:24px;font-weight:650;margin-top:4px;font-variant-numeric:tabular-nums}
+.v small{font-size:13px;color:var(--muted);font-weight:500}
+.meter{height:6px;background:var(--bar);border-radius:6px;margin-top:10px;overflow:hidden}
+.meter>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:6px;transition:width .6s}
+h2{font-size:15px;margin:22px 0 10px;font-weight:650}
+.tablewrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+th,td{padding:12px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em;background:transparent}
+tr:last-child td{border-bottom:0}
+td.set{font-weight:600;white-space:nowrap}
+td.set .sub{font-weight:400}
+.wer{font-size:20px;font-weight:650;font-variant-numeric:tabular-nums}
+.cer{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.page{font-size:12px;margin-top:2px}
+.pill{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+.mini{height:4px;background:var(--bar);border-radius:4px;margin-top:6px;overflow:hidden;width:120px}
+.mini>i{display:block;height:100%;background:var(--accent)}
+.good{color:var(--good)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.runs{display:grid;gap:8px}
+.run{display:grid;grid-template-columns:220px 1fr 140px;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+@media(max-width:760px){.run{grid-template-columns:1fr}}
+.run .name{font-weight:600}
+.run .bar{height:8px;background:var(--bar);border-radius:8px;overflow:hidden}
+.run .bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .6s}
+.run .meta{font-size:12px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+.conf{display:flex;flex-wrap:wrap;gap:8px}
+.chip{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:15px}
+.chip b{font-size:12px;color:var(--muted);margin-left:6px}
+.ar{font-family:"Geeza Pro","Noto Naskh Arabic",serif}
+footer{margin-top:24px;color:var(--muted);font-size:12px}
+.log{background:var(--card,#111);border-radius:10px;padding:12px;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-x:auto;max-height:340px;overflow-y:auto}.stage{font:13px/1.6 ui-monospace,Menlo,monospace}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Option A Pilot</h1>
+      <div class="sub">From base · LoRA r128 attention + MLP · distillation from base · batch 24 · LR 5e-5 · EveryAyah + Muaalem</div>
+    </div>
+    <div class="live"><span class="dot" id="dot"></span><span id="updated">connecting…</span></div>
+  </header>
+
+  <div class="grid">
+    <div class="card"><div class="k">Training step</div><div class="v" id="step">–</div><div class="meter"><i id="stepBar" style="width:0"></i></div><div class="sub" id="speed" style="margin-top:6px"></div></div>
+    <div class="card"><div class="k">Loss · distillation</div><div class="v" id="loss">–</div><div class="sub" id="kd"></div></div>
+    <div class="card"><div class="k">GPU</div><div class="v" id="gpuUtil">–</div><div class="meter"><i id="gpuBar" style="width:0"></i></div><div class="sub" id="gpuMem" style="margin-top:6px"></div></div>
+    <div class="card"><div class="k">Box time · cost</div><div class="v" id="cost">–</div><div class="sub" id="rate"></div><div class="sub" id="credit"></div></div>
+  </div>
+
+  <h2>Stage</h2>
+  <div class="stage" id="stages"><span class="sub">waiting…</span></div>
+
+  <h2>Accuracy · 300 ms streaming <span class="pill">WER · diacritics kept · lower is better</span></h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Eval set</th><th>Base model<br>offline (target)</th><th>Step 24,900<br>300 ms (app now)</th><th>Pilot<br>300 ms</th></tr></thead>
+    <tbody id="tbody"></tbody>
+  </table></div>
+  <div class="sub" style="margin-top:6px">Wrong words per mushaf page ≈ WER × 128. Pilot is ~5% of an epoch: the trend matters, not beating 24,900 yet.</div>
+
+  <h2>Live log <span class="pill" id="logName"></span></h2>
+  <div class="log" id="log"></div>
+
+  <footer>Refreshes every 10 s from the box (vast/status_json.py via vast/dashboard_poll.sh). Full logs: runs-box/session.log and HF results/optA-pilot/.</footer>
+</div>
+<script>
+const SETS=[["unseen","Unseen reciters","Amer + Al-Akhdar"],["everyayah","EveryAyah test","300 clips"]];
+const KNOWN={unseen:[.0047,.0331],everyayah:[.0081,.0462]};
+const pct=x=>(x*100).toFixed(2)+"%";
+const esc=t=>t.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+function cls(w){const p=w*128;return p<=1?"good":p<=3?"warn":"bad"}
+const done=w=>`<div class="wer ${cls(w)}">${pct(w)}</div><div class="page ${cls(w)}">≈ ${(w*128).toFixed(1)} words/page</div>`;
+function cell(r){
+  if(!r) return '<span class="cer">after training</span>';
+  if(r.state==="done") return done(r.wer)+`<div class="cer">CER ${pct(r.cer)}</div>`;
+  if(r.state==="error") return '<span class="bad">error</span>';
+  const f=r.total?r.n/r.total:0;
+  return `<span class="pill">running</span><div class="cer" style="margin-top:6px">${r.n}/${r.total??"?"} · CER so far ${r.cer!=null?pct(r.cer):"–"}</div><div class="mini"><i style="width:${(f*100).toFixed(0)}%"></i></div>`;
+}
+async function tick(){
+  try{
+    const [s,b]=await Promise.all([fetch("status.json?"+Date.now()).then(r=>r.json()),fetch("billing.json?"+Date.now()).then(r=>r.json()).catch(()=>null)]);
+    const by=Object.fromEntries(s.runs.map(r=>[r.name,r]));
+    const age=(Date.now()/1000-s.time);
+    document.getElementById("dot").className="dot"+(age>60?" stale":"");
+    document.getElementById("updated").textContent=`updated ${Math.round(age)} s ago`;
+    const t=s.train, M=s.max_steps||1500;
+    if(t&&t.step){const left=(M-t.step)*t.s_per_step/60;
+      document.getElementById("step").innerHTML=`${t.step}<small> / ${M}</small>`;
+      document.getElementById("stepBar").style.width=(t.step/M*100)+"%";
+      document.getElementById("speed").textContent=`${t.s_per_step.toFixed(2)} s/step · ~${Math.round(left)} min left`;
+      document.getElementById("loss").innerHTML=t.loss.toFixed(3);
+      document.getElementById("kd").textContent=t.kd!=null?`distillation (KL) ${t.kd.toFixed(3)}`:"";
+    }else{document.getElementById("step").innerHTML=t?"starting":"<small>prep first</small>";}
+    const [u,mu,mt,pw]=s.gpu.map(Number);
+    document.getElementById("gpuUtil").innerHTML=`${u}<small>%</small>`;
+    document.getElementById("gpuBar").style.width=u+"%";
+    document.getElementById("gpuMem").textContent=`${(mu/1024).toFixed(1)} / ${(mt/1024).toFixed(0)} GB · ${Math.round(pw)} W`;
+    if(b){const h=(Date.now()/1000-b.start)/3600;document.getElementById("cost").innerHTML=`${h.toFixed(1)}<small> h</small> · $${(h*b.dph).toFixed(2)}`;
+      document.getElementById("rate").textContent=`$${b.dph.toFixed(3)}/h · ${b.gpu} · ${b.status}`;
+      document.getElementById("credit").textContent=`credit $${b.credit.toFixed(2)}`;}
+    document.getElementById("stages").innerHTML=(s.stages||[]).map((l,i,a)=>`<div class="${i===a.length-1?"good":"sub"}">${esc(l)}</div>`).join("")||'<span class="sub">waiting…</span>';
+    document.getElementById("tbody").innerHTML=SETS.map(([k,tt,d])=>`<tr><td class="set">${tt}<div class="sub">${d}</div></td><td>${done(KNOWN[k][0])}</td><td>${done(KNOWN[k][1])}</td><td>${cell(by["optA-300-"+k])}</td></tr>`).join("");
+    document.getElementById("logName").textContent=s.log_name||"";
+    const L=document.getElementById("log");L.textContent=(s.log||[]).join("\n");L.scrollTop=L.scrollHeight;
+  }catch(e){document.getElementById("dot").className="dot stale";document.getElementById("updated").textContent="waiting for data…"}
+}
+tick();setInterval(tick,10000);
+</script>
+</body>
+</html>
