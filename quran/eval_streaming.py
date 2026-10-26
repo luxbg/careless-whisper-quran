@@ -156,20 +156,52 @@ def clip_rows(df, cols, wavs, refs, hyps):
              **{c: str(rows.loc[i, c]) for c in cols}} for i, (w, r, h) in enumerate(zip(wavs, refs, hyps))]
 
 
+def causal_whole_clip(model, tokenizer, audio: np.ndarray, device: str, max_tokens: int = 440) -> str:
+    """Step-N model on the whole clip at once: streamed mel and block-causal encoder exactly as in training
+    validation, features cut at the last 300 ms block holding audio, greedy decode to <|endoftext|>."""
+    import whisper_rt
+    spec = SpectrogramStream(n_mels=model.dims.n_mels)
+    mel = spec._simulate_streaming_log_spec(torch.from_numpy(whisper_rt.pad_or_trim(audio)))
+    gran = model.gran
+    frames = min(model.dims.n_audio_ctx, -(-len(audio) // (320 * gran)) * gran)
+    tokens = list(tokenizer.sot_sequence_including_notimestamps)
+    # training validation's encoder state: whole input, block-causal mask (streaming leaves use_stream on)
+    model.encoder._use_stream(False)
+    model.encoder._use_mask(True)
+    with torch.no_grad():
+        mel = mel if mel.ndim == 3 else mel.unsqueeze(0)
+        feats = model.encoder(mel.to(device), mask=True)[:, :frames]
+        for _ in range(max_tokens):
+            nxt = int(model.decoder(torch.tensor([tokens], device=device), feats)[0, -1].argmax())
+            if nxt == tokenizer.eot:
+                break
+            tokens.append(nxt)
+    return tokenizer.decode(tokens[len(tokenizer.sot_sequence_including_notimestamps):]).strip()
+
+
 def offline(args, df, labels):
-    """Whole clip, plain Whisper (full attention), greedy: the base model's own accuracy."""
+    """Whole clip, greedy. Without --lora: plain Whisper (full attention), the base model's own accuracy.
+    With --lora: the causal streaming model given the finished clip (causal_whole_clip)."""
     import whisper_rt
     from whisper_rt.decoding import DecodingOptions as OfflineOptions, decode
-    model = whisper_rt.load_model(str(args.base), device=args.device).eval()
-    opts = OfflineOptions(language="ar", without_timestamps=True, fp16=args.device == "cuda",
-                          beam_size=args.beam or None)
+    if args.lora:
+        model = load_trained(args.base, args.lora, args.device)
+        tokenizer = whisper_rt.tokenizer.get_tokenizer(True, num_languages=model.num_languages, language="ar",
+                                                       task="transcribe")
+    else:
+        model = whisper_rt.load_model(str(args.base), device=args.device).eval()
+        opts = OfflineOptions(language="ar", without_timestamps=True, fp16=args.device == "cuda",
+                              beam_size=args.beam or None)
     refs, hyps, wavs, t0 = [], [], [], time.time()
     for n, row in enumerate(df.itertuples(), 1):
         audio, sr = sf.read(row.wav_path, dtype="float32")
         assert sr == SAMPLE_RATE
-        mel = whisper_rt.log_mel_spectrogram(whisper_rt.pad_or_trim(torch.from_numpy(audio)), model.dims.n_mels)
-        with torch.no_grad():
-            hyps.append(decode(model, mel.to(args.device), opts).text.strip())
+        if args.lora:
+            hyps.append(causal_whole_clip(model, tokenizer, audio, args.device))
+        else:
+            mel = whisper_rt.log_mel_spectrogram(whisper_rt.pad_or_trim(torch.from_numpy(audio)), model.dims.n_mels)
+            with torch.no_grad():
+                hyps.append(decode(model, mel.to(args.device), opts).text.strip())
         refs.append(" ".join(row.raw_text.split()))
         wavs.append(row.wav_path)
         if n % args.progress_every == 0 or n == len(df):
@@ -179,7 +211,7 @@ def offline(args, df, labels):
            "groups": grouped(df, args.group_by, refs, hyps, confirms),
            "clips": clip_rows(df, args.group_by, wavs, refs, hyps)}
     print(json.dumps({k: v for k, v in res.items() if k != "clips"}, ensure_ascii=False), flush=True)
-    return {"base": str(args.base), "mode": "offline", "tsv": str(args.tsv), "clips": len(df), "results": {"offline": res}}
+    return {"base": str(args.base), "lora": str(args.lora), "mode": "offline", "tsv": str(args.tsv), "clips": len(df), "results": {"offline": res}}
 
 
 def main():
@@ -197,13 +229,13 @@ def main():
     ap.add_argument("--look-back", type=int, default=2, help="tokens re-checked for stability each chunk (upstream 2)")
     ap.add_argument("--max-tokens", type=int, default=0, help="cap new tokens per chunk (0 = upstream, ~28)")
     ap.add_argument("--no-repeat", type=int, default=0, help="ban repeated n-grams of this many tokens (0 = off)")
-    ap.add_argument("--offline", action="store_true", help="whole-clip decode with the plain base model (no LoRA)")
+    ap.add_argument("--offline", action="store_true",
+                    help="whole-clip decode: plain base model, or with --lora the causal streaming model (block mask, "
+                         "as in training validation) = what a final pass over a finished ayah would give")
     ap.add_argument("--group-by", nargs="*", default=[], help="manifest columns to break scores down by")
     ap.add_argument("--stratify", default=None, help="manifest column: sample --per-group clips per value")
     ap.add_argument("--per-group", type=int, default=20)
     args = ap.parse_args()
-    if args.offline and args.lora:
-        ap.error("--offline decodes the base model; drop --lora")
 
     labels = load_labels()  # ear-checked restarts; other clips are judged by commit timing (quran.scoring)
     df = pd.read_csv(args.tsv, sep="\t")
