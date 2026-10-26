@@ -58,9 +58,11 @@ PYEOF
   touch runs/PREP-DONE
 fi
 
-log "train: r128 + mlp128, kd 1, batch 24, LR 5e-5, $MAX_STEPS steps"
+# GRAD_CKPT=0 drops --grad_checkpointing from config.sh's TRAIN_ARGS (faster when the card has the memory, e.g. 40 GB)
+ARGS=(); for a in "${TRAIN_ARGS[@]}"; do [ "${GRAD_CKPT:-1}" = 0 ] && [ "$a" = --grad_checkpointing ] && continue; ARGS+=("$a"); done
+log "train: r128 + mlp128, kd 1, batch 24, LR 5e-5, $MAX_STEPS steps, grad checkpointing ${GRAD_CKPT:-1}"
 for attempt in 1 2 3; do
-  if "$PY" training_code/train.py "${TRAIN_ARGS[@]}" --name optA-pilot --epochs 1 \
+  if "$PY" training_code/train.py "${ARGS[@]}" --name optA-pilot --epochs 1 \
       --dataset EVERYAYAH-ALIGNED MUAALEM-ALIGNED --rank 128 --mlp_rank 128 --distill_weight 1 \
       --batch_size 24 --learning_rate 5e-5 --lora_dropout 0.05 \
       --lr_schedule cosine --warmup_steps 500 --max_steps "$MAX_STEPS" --bucket_batches \
