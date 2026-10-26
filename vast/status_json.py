@@ -64,6 +64,23 @@ def train_info():
     return {"step": int(m[1]), "s_per_step": s_per_step, "loss": float(m["loss"]), "kd": float(kd[-1]) if kd else None}
 
 
+def data_sizes():
+    """Bytes on disk per data dir + the HF download cache: shows progress while a download prints nothing."""
+    root = RUNS.parent
+    dirs = [d for d in (root / "prepared", root / "prepared-muaalem", root / "prepared" / ".cache") if d.exists()]
+    out = subprocess.run(["du", "-sh", *map(str, dirs)], capture_output=True, text=True).stdout.split("\n")
+    lines = [f"[disk] {l.split()[0]}  {Path(l.split()[1]).relative_to(root)}" for l in out if l.strip()]
+    # network receive since boot + rate since the previous snapshot (downloads are billed per GB)
+    rx = sum(int(l.split()[1]) for l in Path("/proc/net/dev").read_text().splitlines()[2:] if not l.strip().startswith("lo:"))
+    prev, now = Path("/tmp/status_rx"), time.time()
+    rate = ""
+    if prev.exists():
+        t0, rx0 = map(float, prev.read_text().split())
+        rate = f" · {(rx - rx0) / max(now - t0, 1) / 1e6:.1f} MB/s"
+    prev.write_text(f"{now} {rx}")
+    return lines + [f"[net] received {rx / 1e9:.1f} GB since boot{rate}"]
+
+
 def main():
     gpu = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,power.draw",
                           "--format=csv,noheader,nounits"], capture_output=True, text=True).stdout.strip().split(", ")
@@ -78,7 +95,7 @@ def main():
     print(json.dumps({"time": time.time(), "gpu": gpu, "runs": runs, "hf_sync": sync[0] if sync else None,
                       "markers": [p.name for p in RUNS.glob("*-DONE")],
                       "stages": stages[-8:], "max_steps": max_steps, "train": train_info(),
-                      "log_name": newest.name if newest else None, "log": clean_tail(newest) if newest else []}, ensure_ascii=False))
+                      "log_name": newest.name if newest else None, "log": (clean_tail(newest) if newest else []) + data_sizes()}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
