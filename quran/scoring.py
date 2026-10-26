@@ -9,7 +9,9 @@ Here:
   1. candidates: adjacent hyp spans A B (1..20 words) with B ~ A (char edit distance <= 20% of the longer;
      one-word spans: same letters ignoring diacritics, or A a cut-off prefix of B), whose removal brings the
      hyp closer to the reference (so a real repeat in the ayah, e.g. «دَكًّا دَكًّا», is never removed).
-     The first copy is dropped (the reciter's completed attempt is the second). `collapse`.
+     The copy whose removal leaves the hyp closest to the ref is dropped (the first on a tie). `collapse`.
+     Repeats in the ayah text itself («دَكًّا دَكًّا», «هَيْهَاتَ هَيْهَاتَ», 94:5-6) are kept: removing one
+     moves the hyp away from the ref. A third copy (a restart on top of them) is removed.
   2. confirmation: a candidate counts as a restart only if confirmed; unconfirmed ones stay errors (listed,
      likely decoder-made repeats). Sources, in order:
        - ear labels (`quran/assets/everyayah-test-restarts.json`, clip-level yes/no);
@@ -68,12 +70,14 @@ def collapse(hyp: str, ref: str, confirm: Optional[Callable[[dict], bool]] = Non
             a, b = h[i:i + k], h[i + k:i + 2 * k]
             if not _similar_spans(a, b):
                 continue
-            new = h[:i] + h[i + k:]
-            d = Levenshtein.distance(" ".join(new), ref)
-            cand = {"orig_index": pos[i], "words": k, "dropped": " ".join(a), "kept": " ".join(b)}
+            # drop whichever copy leaves the hyp closest to the ref (first on a tie): in 94:5-6 the copies
+            # differ by «فَ» and only dropping the second gives the ayah back
+            d, j = min((Levenshtein.distance(" ".join(h[:j] + h[j + k:]), ref), j) for j in (i, i + k))
+            cand = {"orig_index": pos[i], "words": k, "dropped": " ".join(h[j:j + k]),
+                    "kept": " ".join(b if j == i else a)}
             if d < cur and (confirm is None or confirm(cand)):
                 out.append(cand)
-                h, pos, cur = new, pos[:i] + pos[i + k:], d
+                h, pos, cur = h[:j] + h[j + k:], pos[:j] + pos[j + k:], d
                 break
         else:
             i += 1

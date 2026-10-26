@@ -24,7 +24,7 @@ def test_one_word_restart():
 def test_glued_restart():
     ref = "فِي الْأَرْضِ يَتَبَوَّأُ مِنْهَا حَيْثُ يَشَاءُ"
     text, _ = collapse("فِي الْأَرْضِ يَتَبَوَّأُ مِنْهَا فِيَتَبَوَّأُ مِنْهَا حَيْثُ يَشَاءُ", ref)
-    assert text == "فِي الْأَرْضِ فِيَتَبَوَّأُ مِنْهَا حَيْثُ يَشَاءُ"  # first copy dropped; the glued «فِ» stays an error
+    assert text == norm(ref)  # the copy with the glued «فِ» is the one dropped
 
 
 def test_real_repeat_in_ayah_kept():
@@ -45,6 +45,17 @@ def test_timing_confirm():
     fake = _steps([(0.3, 1), (1.2, 3), (1.5, 6), (2.4, 7), (6.0, 8)])   # 2nd copy within one chunk
     assert collapse(HYP_826, REF_826, timing_confirm(real, HYP_826, 6.0, REF_826))[0] == norm(REF_826)
     assert collapse(HYP_826, REF_826, timing_confirm(fake, HYP_826, 6.0, REF_826))[1] == []
+
+
+def test_quranic_repeats():
+    r = "كَلَّا إِذَا دُكَّتِ الْأَرْضُ دَكًّا دَكًّا"
+    assert collapse(r + " دَكًّا", r)[0] == norm(r)            # third copy = restart, removed
+    assert collapse("كَلَّا إِذَا دُكَّتِ الْأَرْضُ دَكًّا", r)[1] == []  # missing copy stays an error
+    for r in ["هَيْهَاتَ هَيْهَاتَ لِمَا تُوعَدُونَ", "وَالسَّابِقُونَ السَّابِقُونَ",
+              "فَإِنَّ مَعَ الْعُسْرِ يُسْرًا إِنَّ مَعَ الْعُسْرِ يُسْرًا"]:
+        assert collapse(r, r) == (norm(r), [])
+    r = "فَإِنَّ مَعَ الْعُسْرِ يُسْرًا إِنَّ مَعَ الْعُسْرِ يُسْرًا"  # reciter restarts the second ayah
+    assert collapse(r + " إِنَّ مَعَ الْعُسْرِ يُسْرًا", r)[0] == norm(r)
 
 
 def test_unconfirmed_repeat_stays_error():
