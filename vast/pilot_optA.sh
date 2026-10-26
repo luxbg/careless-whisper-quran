@@ -21,7 +21,7 @@ GROUP_BY=(--group-by moshaf_id style reciter)
 
 if [ -z "${TMUX:-}" ]; then
   mkdir -p runs
-  tmux new-session -d -s pilot "bash $0 2>&1 | tee -a $ROOT/runs/pilot.log" 2>/dev/null || echo "already running"
+  tmux new-session -d -s pilot "GRAD_CKPT=${GRAD_CKPT:-1} MAX_STEPS=$MAX_STEPS bash $0 2>&1 | tee -a $ROOT/runs/pilot.log" 2>/dev/null || echo "already running"
   echo "pilot in tmux 'pilot'; log runs/pilot.log"; exit 0
 fi
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
