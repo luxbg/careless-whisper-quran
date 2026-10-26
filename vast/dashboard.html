@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Muaalem Baseline</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#14161a;--muted:#6b7280;--line:#e5e7eb;--accent:#0f766e;--accent2:#14b8a6;--warn:#b45309;--bad:#b91c1c;--good:#15803d;--bar:#e6f4f1}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1115;--card:#171a21;--fg:#e8eaed;--muted:#9aa3ae;--line:#262b35;--accent:#2dd4bf;--accent2:#5eead4;--warn:#f59e0b;--bad:#f87171;--good:#4ade80;--bar:#12302c}}
+:root[data-theme=dark]{--bg:#0f1115;--card:#171a21;--fg:#e8eaed;--muted:#9aa3ae;--line:#262b35;--accent:#2dd4bf;--accent2:#5eead4;--warn:#f59e0b;--bad:#f87171;--good:#4ade80;--bar:#12302c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:20px 16px 40px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+h1{font-size:20px;margin:0;font-weight:650;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13px}
+.live{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--good);box-shadow:0 0 0 0 var(--good);animation:p 2s infinite}
+.dot.stale{background:var(--warn);animation:none}
+@keyframes p{0%{box-shadow:0 0 0 0 rgba(21,128,61,.5)}70%{box-shadow:0 0 0 8px rgba(21,128,61,0)}100%{box-shadow:0 0 0 0 rgba(21,128,61,0)}}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+@media(max-width:760px){.grid{grid-template-columns:repeat(2,1fr)}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.k{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.v{font-size:24px;font-weight:650;margin-top:4px;font-variant-numeric:tabular-nums}
+.v small{font-size:13px;color:var(--muted);font-weight:500}
+.meter{height:6px;background:var(--bar);border-radius:6px;margin-top:10px;overflow:hidden}
+.meter>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:6px;transition:width .6s}
+h2{font-size:15px;margin:22px 0 10px;font-weight:650}
+.tablewrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+th,td{padding:12px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em;background:transparent}
+tr:last-child td{border-bottom:0}
+td.set{font-weight:600;white-space:nowrap}
+td.set .sub{font-weight:400}
+.wer{font-size:20px;font-weight:650;font-variant-numeric:tabular-nums}
+.cer{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.page{font-size:12px;margin-top:2px}
+.pill{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+.mini{height:4px;background:var(--bar);border-radius:4px;margin-top:6px;overflow:hidden;width:120px}
+.mini>i{display:block;height:100%;background:var(--accent)}
+.good{color:var(--good)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.runs{display:grid;gap:8px}
+.run{display:grid;grid-template-columns:220px 1fr 140px;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+@media(max-width:760px){.run{grid-template-columns:1fr}}
+.run .name{font-weight:600}
+.run .bar{height:8px;background:var(--bar);border-radius:8px;overflow:hidden}
+.run .bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .6s}
+.run .meta{font-size:12px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+.conf{display:flex;flex-wrap:wrap;gap:8px}
+.chip{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:15px}
+.chip b{font-size:12px;color:var(--muted);margin-left:6px}
+.ar{font-family:"Geeza Pro","Noto Naskh Arabic",serif}
+footer{margin-top:24px;color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Muaalem Baseline</h1>
+      <div class="sub">Base model vs. step 24,900 on unseen reciters, seen Muaalem reciters and the EveryAyah test set</div>
+    </div>
+    <div class="live"><span class="dot" id="dot"></span><span id="updated">connecting…</span></div>
+  </header>
+
+  <div class="grid">
+    <div class="card"><div class="k">Runs finished</div><div class="v" id="runsDone">–</div><div class="meter"><i id="runsBar" style="width:0"></i></div></div>
+    <div class="card"><div class="k">GPU</div><div class="v" id="gpuUtil">–</div><div class="meter"><i id="gpuBar" style="width:0"></i></div><div class="sub" id="gpuMem" style="margin-top:6px"></div></div>
+    <div class="card"><div class="k">Box time · cost</div><div class="v" id="cost">–</div><div class="sub" id="rate"></div></div>
+    <div class="card"><div class="k">Vast credit</div><div class="v" id="credit">–</div><div class="sub" id="gpuName"></div></div>
+  </div>
+
+  <h2>Accuracy <span class="pill">WER = word error rate · diacritics kept · lower is better</span></h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Eval set</th><th>Base model<br>offline</th><th>Step 24,900<br>offline (whole clip)</th><th>Step 24,900<br>600 ms streaming</th><th>Step 24,900<br>300 ms streaming (app)</th></tr></thead>
+    <tbody id="tbody"></tbody>
+  </table></div>
+  <div class="sub" style="margin-top:6px">Wrong words per mushaf page ≈ WER × 128 words. Target: ≤ 1 per page.</div>
+
+  <h2>Runs</h2>
+  <div class="runs" id="runs"></div>
+
+  <h2>Most common letter mistakes · step 24,900 at 300 ms on unseen reciters <span class="pill">correct → written · ∅ = missing / extra</span></h2>
+  <div class="conf" id="conf"><span class="sub">appears when that run finishes</span></div>
+
+  <footer>Refreshes every 10 s from the box (vast/status_json.py via vast/dashboard_poll.sh). Logs: runs-box/session.log and HF results/muaalem-baseline/.</footer>
+</div>
+<script>
+const SETS=[["unseen","Unseen reciters","Amer + Al-Akhdar"],["seen","Seen Muaalem reciters","25 mushafs"],["everyayah","EveryAyah test","300 clips, training voices"]];
+const COLS=[["offline-",""],["s24900-offline-",""],["s24900-600-",""],["s24900-300-",""]];
+// EveryAyah streaming numbers come from the earlier 300-clip run (step 24,900, restart labels applied)
+const KNOWN={"s24900-600-everyayah":{state:"done",wer:.0332,cer:.0065,note:"earlier run"},"s24900-300-everyayah":{state:"done",wer:.0462,cer:.0088,note:"earlier run"}};
+const LABEL=n=>n.startsWith("offline-")?"Base model offline · "+n.slice(8):n.replace("s24900-","Step 24,900 ").replace("offline-","offline · ").replace("300-","300 ms · ").replace("600-","600 ms · ");
+const pct=x=>(x*100).toFixed(2)+"%";
+function cls(w){const p=w*128;return p<=1?"good":p<=3?"warn":"bad"}
+function cell(r){
+  if(!r) return '<span class="cer">not run</span>';
+  if(r.state==="done") return `<div class="wer ${cls(r.wer)}">${pct(r.wer)}</div><div class="cer">CER ${pct(r.cer)}</div><div class="page ${cls(r.wer)}">≈ ${(r.wer*128).toFixed(1)} words/page</div>${r.note?`<span class="pill">${r.note}</span>`:""}`;
+  if(r.state==="error") return '<span class="bad">error</span>';
+  const f=r.total?r.n/r.total:0;
+  return `<span class="pill">running</span><div class="cer" style="margin-top:6px">${r.n}/${r.total??"?"} · CER so far ${r.cer!=null?pct(r.cer):"–"}</div><div class="mini"><i style="width:${(f*100).toFixed(0)}%"></i></div>`;
+}
+async function tick(){
+  try{
+    const [s,b]=await Promise.all([fetch("status.json?"+Date.now()).then(r=>r.json()),fetch("billing.json?"+Date.now()).then(r=>r.json()).catch(()=>null)]);
+    const by=Object.fromEntries(s.runs.map(r=>[r.name,r]));Object.assign(by,KNOWN);
+    const age=(Date.now()/1000-s.time);
+    document.getElementById("dot").className="dot"+(age>60?" stale":"");
+    document.getElementById("updated").textContent=`updated ${Math.round(age)} s ago`;
+    const real=s.runs, done=real.filter(r=>r.state==="done").length;
+    document.getElementById("runsDone").innerHTML=`${done}<small> / ${real.length}</small>`;
+    document.getElementById("runsBar").style.width=(done/real.length*100)+"%";
+    const [u,mu,mt,pw]=s.gpu.map(Number);
+    document.getElementById("gpuUtil").innerHTML=`${u}<small>%</small>`;
+    document.getElementById("gpuBar").style.width=u+"%";
+    document.getElementById("gpuMem").textContent=`${(mu/1024).toFixed(1)} / ${(mt/1024).toFixed(0)} GB · ${Math.round(pw)} W`;
+    if(b){const h=(Date.now()/1000-b.start)/3600;document.getElementById("cost").innerHTML=`${h.toFixed(1)}<small> h</small> · $${(h*b.dph).toFixed(2)}`;
+      document.getElementById("rate").textContent=`$${b.dph.toFixed(3)}/h · ${b.status}`;
+      document.getElementById("credit").innerHTML=`$${b.credit.toFixed(2)}`;document.getElementById("gpuName").textContent=b.gpu;}
+    document.getElementById("tbody").innerHTML=SETS.map(([k,t,d])=>`<tr><td class="set">${t}<div class="sub">${d}</div></td>${COLS.map(([p])=>`<td>${cell(by[p+k])}</td>`).join("")}</tr>`).join("");
+    document.getElementById("runs").innerHTML=real.map(r=>{const f=r.total?r.n/r.total:0;const st=r.state==="done"?`<span class="good">done</span> · WER ${pct(r.wer)}`:r.state==="error"?'<span class="bad">error</span>':`${r.n}/${r.total??"?"}${r.eta!=null?` · ${Math.round(r.eta)} min left`:""}`;
+      return `<div class="run"><div class="name">${LABEL(r.name)}</div><div class="bar"><i style="width:${(r.state==="done"?100:f*100).toFixed(1)}%"></i></div><div class="meta">${st}</div></div>`}).join("");
+    const c=by["s24900-300-unseen"];
+    if(c&&c.confusions) document.getElementById("conf").innerHTML=c.confusions.map(x=>`<span class="chip" dir="ltr"><bdi class="ar">${x.ref||"∅"}</bdi> → <bdi class="ar">${x.hyp||"∅"}</bdi><b>×${x.n}</b></span>`).join("");
+  }catch(e){document.getElementById("dot").className="dot stale";document.getElementById("updated").textContent="waiting for data…"}
+}
+tick();setInterval(tick,10000);
+</script>
+</body>
+</html>
