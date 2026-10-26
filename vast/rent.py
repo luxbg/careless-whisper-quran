@@ -75,12 +75,15 @@ def try_offer(offer_id, deadline_s):
 
 
 def main():
+    global IMAGE
     ap = argparse.ArgumentParser()
     ap.add_argument("--first", type=int, help="offer id to try first")
     ap.add_argument("--max-dph", type=float, default=0.70)
     ap.add_argument("--tries", type=int, default=4)
     ap.add_argument("--deadline", type=int, default=300)
+    ap.add_argument("--image", default=IMAGE, help="older driver (offer cuda_max_good < 12.8): pytorch/pytorch:2.5.1-cuda12.1-cudnn9-runtime")
     args = ap.parse_args()
+    IMAGE = args.image
 
     tried_machines = set()
     queue = [args.first] if args.first else []
