@@ -21,6 +21,8 @@ from pytorch_lightning import LightningModule
 
 
 class LoraLayer(LightningModule):
+    dropout_p = 0.0  # LoRA input dropout while training; set once for all layers (training_code --lora_dropout)
+
     def __init__(self, input_dim, output_dim, rank=8, alpha=None, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
@@ -38,7 +40,8 @@ class LoraLayer(LightningModule):
         nn.init.zeros_(self.lora_B)
 
     def forward(self, x):
-        return x @ (self.lora_A @ self.lora_B) * self.scale
+        x = F.dropout(x, self.dropout_p, self.training) if self.dropout_p else x
+        return (x @ self.lora_A) @ self.lora_B * self.scale
 
 
 class LoraLinearLayer(LightningModule):

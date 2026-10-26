@@ -191,6 +191,7 @@ class LoRAStreamedWhisper(WhisperCustomModel):
         for n, p in self.model.named_parameters():
             if "lora" not in n:
                 p.requires_grad = False
+        whisper_rt.streaming_model.LoraLayer.dropout_p = cfg.lora_dropout
 
         self._make_tokenizer()
         self.normalizer = EnglishTextNormalizer() if lang == "en" else whitespace_normalizer

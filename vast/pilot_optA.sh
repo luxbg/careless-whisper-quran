@@ -4,14 +4,15 @@
 # results/optA-pilot/ every 5 min (needs `hf auth login`, done by the user).
 #   1. prep: EveryAyah pilot (train every 7th, val/test every 10th); Muaalem seen reciters 16 row groups x
 #      every 2nd per mushaf (train/validation by hash) + unseen reciters (5.0, 13.0) same sample as the baseline
-#   2. train from base: LoRA r128 attention + MLP, KL to the base model, cosine, MAX_STEPS steps
+#   2. train from base: LoRA r128 attention + MLP, KL to the base model, MAX_STEPS steps; optimizer settings
+#      as the base model's own LoRA (naazimsnh02 card): LR 5e-5, cosine, warmup 500, dropout 0.05, batch 24
 #   3. eval final ckpt streaming 300 ms on unseen Muaalem + EveryAyah test 300 (same sets as the baseline)
 # Usage: vast/pilot_optA.sh            (attach: tmux attach -t pilot)
 set -euo pipefail
 source "$(dirname "$0")/config.sh"
 cd "$ROOT"
 HF_REPO=${HF_REPO:-Luxbg/quran-turbo-streaming-lora}
-MAX_STEPS=${MAX_STEPS:-3000}
+MAX_STEPS=${MAX_STEPS:-1500}
 export PREPARED_MUAALEM_DIR=$ROOT/prepared-muaalem
 DEC=(--look-back 8 --max-tokens 8)
 GROUP_BY=(--group-by moshaf_id style reciter)
@@ -46,12 +47,13 @@ PYEOF
   touch runs/PREP-DONE
 fi
 
-log "train: r128 + mlp128, kd 1, $MAX_STEPS steps"
+log "train: r128 + mlp128, kd 1, batch 24, LR 5e-5, $MAX_STEPS steps"
 for attempt in 1 2 3; do
   if "$PY" training_code/train.py "${TRAIN_ARGS[@]}" --name optA-pilot --epochs 1 \
       --dataset EVERYAYAH-ALIGNED MUAALEM-ALIGNED --rank 128 --mlp_rank 128 --distill_weight 1 \
-      --lr_schedule cosine --warmup_steps 200 --max_steps "$MAX_STEPS" --bucket_batches \
-      --ckpt_every_n_steps 500 --val_check_interval 1000 --limit_val_batches 50 --top_k 1 2>&1 | tee -a runs/train.log; then
+      --batch_size 24 --learning_rate 5e-5 --lora_dropout 0.05 \
+      --lr_schedule cosine --warmup_steps 500 --max_steps "$MAX_STEPS" --bucket_batches \
+      --ckpt_every_n_steps 500 --val_check_interval 500 --limit_val_batches 50 --top_k 1 2>&1 | tee -a runs/train.log; then
     break
   fi
   log "train attempt $attempt failed"; sleep 30

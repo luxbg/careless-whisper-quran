@@ -143,6 +143,7 @@ if __name__ == "__main__":
         lora_ckpt=args.lora_ckpt,
         rank=args.rank,
         mlp_rank=args.mlp_rank,
+        lora_dropout=args.lora_dropout,
         distill_weight=args.distill_weight,
         distill_temp=args.distill_temp,
         gran=args.gran,

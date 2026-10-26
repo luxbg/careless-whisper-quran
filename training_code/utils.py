@@ -37,6 +37,7 @@ class Config:
     lora_ckpt: str = None
     rank: int = 16
     mlp_rank: int = 0
+    lora_dropout: float = 0.0
     distill_weight: float = 0.0
     distill_temp: float = 1.0
     gran: int = 15
@@ -104,6 +105,7 @@ def parse_cmdl():
     # LoRA 
     parser.add_argument('--lora_ckpt', type=str, help="ckpt loading (for LoRA training mode only)", default=None)
     parser.add_argument('--rank', type=int, help="LoRA rank", default=16)
+    parser.add_argument('--lora_dropout', type=float, help="dropout on LoRA inputs", default=0.0)
     parser.add_argument('--mlp_rank', type=int, help="LoRA rank on the MLP linears (0 = attention only)", default=0)
     parser.add_argument('--distill_weight', type=float, default=0.0,
                         help="--shared_encoder: weight of KL to the base model (LoRA off, full attention, whole clip) "
