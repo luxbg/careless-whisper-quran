@@ -86,7 +86,11 @@ class MuaalemLabeler:
             ws = self.quran_words(row["start_span"], row["end_span"])
             if not ws:
                 return None, "mid_word_or_bad_span"
-            parts.append(" ".join(self.words[k][j] for k, j in ws))
+            quran = " ".join(self.words[k][j] for k, j in ws)
+            # 23 of 286,564 segments: the span disagrees with the segment's own text (a word more or less)
+            if not letters(quran) or not letters(row.get("imlaey") or "").endswith(letters(quran)):
+                return None, "span_text_mismatch"
+            parts.append(quran)
         if not parts:
             return None, "empty"
         return " ".join(parts), "ok"
