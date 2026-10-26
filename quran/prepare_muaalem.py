@@ -86,55 +86,64 @@ def _decode(audio: dict) -> np.ndarray:
     return soxr.resample(x, sr, SAMPLE_RATE) if sr != SAMPLE_RATE else x
 
 
+def _row_groups(path, groups, every):
+    """Rows of the whole file (downloaded), or of the given row groups only (HTTP range reads), every Nth row."""
+    if groups is None:
+        pf = pq.ParquetFile(hf_hub_download(REPO, path, repo_type="dataset"))
+        groups = range(pf.num_row_groups)
+        for rg in groups:
+            yield from pf.read_row_group(rg).to_pylist()[::every]
+        return
+    with HfFileSystem().open(f"datasets/{REPO}/{path}", "rb", block_size=1 << 22) as fh:
+        pf = pq.ParquetFile(fh)
+        for rg in groups:
+            yield from pf.read_row_group(rg).to_pylist()[::every]
+
+
 def _process(job):
-    path, out, limit, min_score = job
+    path, out, limit, min_score, groups, every = job
     moshaf = path.split("/")[0].removeprefix("moshaf_")
-    tag = path.replace("/", "__").removesuffix(".parquet")
+    tag = path.replace("/", "__").removesuffix(".parquet") + (f"__rg{'-'.join(map(str, groups))}" if groups else "")
     done = Path(out) / "manifests" / f"{tag}.done"
     if done.exists():
         return path, "cached"
-    local = hf_hub_download(REPO, path, repo_type="dataset")
     rows = {s: [] for s in SPLITS}
     skipped = []
-    pf = pq.ParquetFile(local)
-    for rg in range(pf.num_row_groups):
-        for row in pf.read_row_group(rg).to_pylist():
-            seg = row["segment_index"]
-            if limit and sum(map(len, rows.values())) >= limit:
-                break
-            if row["duration_seconds"] > MAX_DURATION_S:
-                skipped.append((seg, "over_30s", ""))
-                continue
-            text, why = _labeler.label(row)
-            if text is None:
-                skipped.append((seg, why, row["imlaey"]))
-                continue
-            audio = _decode(row["audio"])
-            try:
-                spans, score = _aligner.word_spans(audio, assimilated(row))
-            except ValueError as e:
-                skipped.append((seg, f"align_failed: {e}", text))
-                continue
-            if score < min_score:
-                skipped.append((seg, f"low_score {score:.3f}", text))
-                continue
-            split = split_of(int(row["reciter_id"]), moshaf, seg)
-            audio_path = Path(out) / split / "audio" / f"moshaf_{moshaf}" / f"{seg}.flac"
-            wrd_path = audio_path.with_suffix(".wrd")
-            audio_path.parent.mkdir(parents=True, exist_ok=True)
-            sf.write(audio_path, audio, SAMPLE_RATE, format="FLAC")
-            n = len(audio)
-            with open(wrd_path, "w", encoding="utf-8") as f:
-                for word, span in zip(text.split(), spans):
-                    start = min(int(span.start_s * SAMPLE_RATE), n)
-                    end = min(max(int(span.end_s * SAMPLE_RATE), start + 1), n)
-                    f.write(f"{start} {end} {word}\n")
-            rows[split].append((str(audio_path.resolve()), str(wrd_path.resolve()), text,
-                                row["reciter_english_name"] if "reciter_english_name" in row else row["reciter_id"],
-                                f"{n / SAMPLE_RATE:.3f}", f"{score:.4f}", row["reciter_id"], moshaf,
-                                STYLE.get(moshaf, ""), f"{row['match_ratio']:.4f}", seg))
+    for row in _row_groups(path, groups, every):
+        seg = row["segment_index"]
         if limit and sum(map(len, rows.values())) >= limit:
             break
+        if row["duration_seconds"] > MAX_DURATION_S:
+            skipped.append((seg, "over_30s", ""))
+            continue
+        text, why = _labeler.label(row)
+        if text is None:
+            skipped.append((seg, why, row["imlaey"]))
+            continue
+        audio = _decode(row["audio"])
+        try:
+            spans, score = _aligner.word_spans(audio, assimilated(row))
+        except ValueError as e:
+            skipped.append((seg, f"align_failed: {e}", text))
+            continue
+        if score < min_score:
+            skipped.append((seg, f"low_score {score:.3f}", text))
+            continue
+        split = split_of(int(row["reciter_id"]), moshaf, seg)
+        audio_path = Path(out) / split / "audio" / f"moshaf_{moshaf}" / f"{seg}.flac"
+        wrd_path = audio_path.with_suffix(".wrd")
+        audio_path.parent.mkdir(parents=True, exist_ok=True)
+        sf.write(audio_path, audio, SAMPLE_RATE, format="FLAC")
+        n = len(audio)
+        with open(wrd_path, "w", encoding="utf-8") as f:
+            for word, span in zip(text.split(), spans):
+                start = min(int(span.start_s * SAMPLE_RATE), n)
+                end = min(max(int(span.end_s * SAMPLE_RATE), start + 1), n)
+                f.write(f"{start} {end} {word}\n")
+        rows[split].append((str(audio_path.resolve()), str(wrd_path.resolve()), text,
+                            row["reciter_english_name"] if "reciter_english_name" in row else row["reciter_id"],
+                            f"{n / SAMPLE_RATE:.3f}", f"{score:.4f}", row["reciter_id"], moshaf,
+                            STYLE.get(moshaf, ""), f"{row['match_ratio']:.4f}", seg))
 
     mdir = Path(out) / "manifests"
     mdir.mkdir(parents=True, exist_ok=True)
@@ -146,11 +155,30 @@ def _process(job):
         with open(mdir / f"skipped--{tag}.tsv", "w", encoding="utf-8", newline="") as f:
             csv.writer(f, delimiter="\t").writerows(skipped)
     done.write_text("")
-    if os.environ.get("MUAALEM_DELETE_SHARDS") == "1":
+    if groups is None and os.environ.get("MUAALEM_DELETE_SHARDS") == "1":
+        local = hf_hub_download(REPO, path, repo_type="dataset")
         target = os.path.realpath(local)
         os.remove(local)
         os.remove(target)
     return path, " ".join(f"{s}={len(r)}" for s, r in rows.items()) + f" skipped={len(skipped)}"
+
+
+def sample_jobs(fs, files, args):
+    """Per moshaf: list (file, row group) in Quran order, pick GROUPS of them evenly spaced."""
+    n_groups, every = args.sample
+    by = {}
+    for f in files:
+        with fs.open(f"datasets/{REPO}/{f}", "rb") as fh:
+            k = pq.ParquetFile(fh).metadata.num_row_groups
+        by.setdefault(f.split("/")[0], []).extend((f, rg) for rg in range(k))
+    jobs = []
+    for moshaf, rgs in sorted(by.items()):
+        pick = [rgs[int((i + 0.5) * len(rgs) / n_groups)] for i in range(n_groups)]
+        per_file = {}
+        for f, rg in pick:
+            per_file.setdefault(f, []).append(rg)
+        jobs += [(f, str(args.out), args.limit, args.min_score, g, every) for f, g in per_file.items()]
+    return jobs
 
 
 def merge(out: Path):
@@ -176,6 +204,9 @@ def main():
     ap.add_argument("--files-per-moshaf", type=int, default=0, help="only the first N parquet files of each")
     ap.add_argument("--limit", type=int, default=0, help="max segments per parquet file (smoke tests)")
     ap.add_argument("--min-score", type=float, default=-1.0)
+    ap.add_argument("--sample", type=int, nargs=2, metavar=("GROUPS", "EVERY"), default=None,
+                    help="eval sample: per moshaf, GROUPS row groups (100 segments each) spread evenly over the "
+                         "Quran, every EVERY-th segment of each; range reads, no full download")
     args = ap.parse_args()
 
     fs = HfFileSystem()
@@ -187,7 +218,10 @@ def main():
         for f in files:
             by.setdefault(f.split("/")[0], []).append(f)
         files = [f for v in by.values() for f in v[: args.files_per_moshaf]]
-    jobs = [(f, str(args.out), args.limit, args.min_score) for f in files]
+    if args.sample:
+        jobs = sample_jobs(fs, files, args)
+    else:
+        jobs = [(f, str(args.out), args.limit, args.min_score, None, 1) for f in files]
     with Pool(args.workers, initializer=_init_worker, initargs=(str(args.fc_model_dir), args.device)) as pool:
         for path, status in pool.imap_unordered(_process, jobs):
             print(f"{path}: {status}", flush=True)
