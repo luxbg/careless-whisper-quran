@@ -9,7 +9,7 @@ cp "$REPO/vast/dashboard.html" "$OUT/index.html"
 read -r ID PORT HOST < "$REPO/runs-box/BOX"
 i=0
 while true; do
-  ssh -p "$PORT" -i "$HOME/.ssh/vastai_quran" -o ConnectTimeout=15 -o LogLevel=ERROR root@"$HOST" \
+  ssh -p "$PORT" -i "$HOME/.ssh/vastai_quran" -o ConnectTimeout=15 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -o LogLevel=ERROR root@"$HOST" \
     "python3 /workspace/careless-whisper-quran/vast/status_json.py" 2>/dev/null | grep '^{' > "$OUT/status.tmp" \
     && [ -s "$OUT/status.tmp" ] && mv "$OUT/status.tmp" "$OUT/status.json"
   if [ $((i % 6)) -eq 0 ]; then
