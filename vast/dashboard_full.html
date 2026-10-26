@@ -66,6 +66,15 @@ footer{margin-top:24px;color:var(--muted);font-size:12px}
 .spark{width:100%;height:46px;margin-top:8px;display:block}
 .spark polyline{fill:none;stroke:var(--accent);stroke-width:2;vector-effect:non-scaling-stroke}
 .stage{font:13px/1.7 ui-monospace,Menlo,monospace}
+.steps{display:grid;gap:8px}
+.stp{display:grid;grid-template-columns:22px 210px 1fr 150px;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.stp .ic{width:18px;height:18px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font-size:11px;color:#fff}
+.stp.done .ic{background:var(--good);border-color:var(--good)}.stp.running .ic{border-color:var(--accent);border-top-color:transparent;animation:spin 1s linear infinite}
+.stp.pending{opacity:.55}.stp .nm{font-weight:600;font-size:13px}.stp .dt{font-size:12px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+.stp .bar{height:8px;background:var(--bar);border-radius:8px;overflow:hidden}.stp .bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .6s}
+.stp.running .bar.ind>i{width:30%!important;animation:ind 1.4s ease-in-out infinite}
+@keyframes spin{to{transform:rotate(360deg)}}@keyframes ind{0%{margin-left:-30%}100%{margin-left:100%}}
+@media (max-width:640px){.stp{grid-template-columns:22px 1fr;}.stp .bar,.stp .dt{grid-column:2}.stp .dt{text-align:left}}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:13px}.kv b{color:var(--muted);font-weight:500}
 @media (max-width:640px){.term{height:55vh}}
 </style>
@@ -90,7 +99,8 @@ footer{margin-top:24px;color:var(--muted);font-size:12px}
       <div class="card"><div class="k">GPU</div><div class="v" id="gpuU">–</div><div class="meter"><i id="gpuBar" style="width:0"></i></div><div class="sub" id="gpuM" style="margin-top:6px"></div></div>
       <div class="card"><div class="k">Box time · cost</div><div class="v" id="cost">–</div><div class="sub" id="rate"></div><div class="sub" id="credit"></div></div>
     </div>
-    <h2>Stages</h2><div class="card stage" id="stages"><span class="sub">waiting…</span></div>
+    <h2>Where we are</h2><div class="steps" id="steps"></div>
+    <h2>Stage log</h2><div class="card stage" id="stages"><span class="sub">waiting…</span></div>
     <h2>Latest output <span class="pill" id="newestName"></span></h2><div class="term" id="newest" style="height:30vh"></div>
   </section>
 
@@ -161,6 +171,8 @@ async function tick(){
     if(b){const h=(Date.now()/1000-b.start)/3600;$("cost").innerHTML=`${h.toFixed(1)}<small> h</small> · $${(h*b.dph).toFixed(2)}`;
       $("rate").textContent=`$${b.dph.toFixed(3)}/h · ${b.gpu} · ${b.status}`;$("credit").textContent=`Vast credit $${b.credit.toFixed(2)}`}
     $("stages").innerHTML=(s.stages||[]).map((l,i,a)=>`<div class="${i===a.length-1?"good":"sub"}">${esc(l)}</div>`).join("")||'<span class="sub">waiting for the pilot to start…</span>';
+    $("steps").innerHTML=(s.prep||[]).map(p=>{const ind=p.state==="running"&&p.progress==null;
+      return `<div class="stp ${p.state}"><span class="ic">${p.state==="done"?"✓":""}</span><span class="nm">${p.label}</span><div class="bar${ind?" ind":""}"><i style="width:${((p.progress??0)*100).toFixed(1)}%"></i></div><span class="dt">${esc(p.detail||(p.state==="pending"?"waiting":p.state==="done"?"done":"running"))}${p.progress!=null&&p.state==="running"?` · ${Math.round(p.progress*100)}%`:""}</span></div>`}).join("");
     $("newestName").textContent=s.log_name||"";setTerm($("newest"),s.log||[]);
     // logs
     const names=Object.keys(s.logs||{});if(!curLog||!names.includes(curLog))curLog=names[0];

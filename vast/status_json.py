@@ -117,21 +117,60 @@ def all_logs(n=80):
     return {p.name: clean_tail(p, n) for p in sorted(RUNS.glob("*.log"), key=lambda p: -p.stat().st_mtime)}
 
 
+def prep_info(stages):
+    """Where the pilot is: one entry per phase with done / running / pending and a 0-1 progress where known."""
+    root = RUNS.parent
+    joined = "\n".join(stages)
+    order = [("setup", "Box setup", None), ("ea", "EveryAyah data", "prep: EveryAyah"),
+             ("unseen", "Muaalem · unseen reciters", "prep: Muaalem unseen"),
+             ("seen", "Muaalem · training sample", "prep: Muaalem seen"),
+             ("train", "Training", "train:"), ("eval", "Evaluation", "eval:"), ("done", "Done", "pilot done")]
+    started = [k for k, _, mark in order if mark is None or mark in joined]
+    current = started[-1] if stages else "setup"
+    out = []
+    for idx, (key, label, _) in enumerate(order):
+        state = "done" if order.index(next(o for o in order if o[0] == current)) > idx or current == "done" else \
+                "running" if key == current else "pending"
+        item = {"key": key, "label": label, "state": state, "progress": 1.0 if state == "done" else None, "detail": ""}
+        if key == "setup" and (RUNS / "setup.log").exists():
+            tail = (RUNS / "setup.log").read_text(errors="replace").strip().splitlines()[-1:]
+            item["detail"] = tail[0][:100] if tail else ""
+        if key == "ea" and state == "running":
+            gb = sum(f.stat().st_size for f in (root / "prepared").rglob("*") if f.is_file()) / 1e9 if (root / "prepared").exists() else 0
+            item.update(progress=min(gb / 7.5, 0.99), detail=f"{gb:.1f} of ~7.5 GB")
+        if key in ("unseen", "seen") and (RUNS / f"prep-{key}.log").exists():
+            m = re.findall(r"\[(\d+)/(\d+)\]", (RUNS / f"prep-{key}.log").read_text(errors="replace")[-20_000:])
+            if m:
+                i, n = map(int, m[-1])
+                item.update(detail=f"{i} / {n} files", progress=1.0 if state == "done" else i / n)
+            elif key == "seen" and state == "running":  # started before the [i/n] counter existed
+                mf = root / "prepared-muaalem" / "manifests"
+                k = sum(1 for f in mf.glob("*.done") if not f.name.startswith(("moshaf_5.0", "moshaf_13.0"))) if mf.exists() else 0
+                item["detail"] = f"{k} files done"
+        if key == "train" and state == "running":
+            t = train_info() or {}
+            ms = next((int(x) for x in re.findall(r"(\d+) steps", joined)), 1500)
+            if t.get("step"):
+                item.update(progress=t["step"] / ms, detail=f"step {t['step']} / {ms}")
+        out.append(item)
+    return out
+
+
 def main():
     gpu = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,power.draw",
                           "--format=csv,noheader,nounits"], capture_output=True, text=True).stdout.strip().split(", ")
     runs = [run_info(p) for p in sorted(RUNS.glob("*.log"))
             if p.stem.startswith(("offline-", "s24900-", "optA-"))]
-    pilot = RUNS / "pilot.log"
-    stages = [l for l in pilot.read_text(errors="replace").splitlines() if STAMP.match(l)] if pilot.exists() else []
+    stages = [l for f in ("pilot.log", "autostart.log") if (RUNS / f).exists()
+              for l in (RUNS / f).read_text(errors="replace").splitlines() if STAMP.match(l)]
     max_steps = next((int(x) for x in re.findall(r"(\d+) steps", " ".join(stages))), None)
-    logs = sorted((p for p in RUNS.glob("*.log") if p.stem not in ("hf_sync", "pilot", "setup", "gpu")), key=lambda p: p.stat().st_mtime)
+    logs = sorted((p for p in RUNS.glob("*.log") if p.stem not in ("hf_sync", "pilot", "setup", "gpu", "autostart")), key=lambda p: p.stat().st_mtime)
     newest = logs[-1] if logs else None
     sync = (RUNS / "hf_sync.log").read_text().strip().splitlines()[-1:] if (RUNS / "hf_sync.log").exists() else []
     print(json.dumps({"time": time.time(), "gpu": gpu, "runs": runs, "hf_sync": sync[0] if sync else None,
                       "markers": [p.name for p in RUNS.glob("*-DONE")],
                       "stages": stages[-8:], "max_steps": max_steps, "train": train_info(),
-                      "sys": system(), "logs": all_logs(),
+                      "sys": system(), "logs": all_logs(), "prep": prep_info(stages),
                       "log_name": newest.name if newest else None, "log": (clean_tail(newest) if newest else []) + data_sizes()}, ensure_ascii=False))
 
 

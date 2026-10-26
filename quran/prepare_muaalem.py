@@ -223,8 +223,8 @@ def main():
     else:
         jobs = [(f, str(args.out), args.limit, args.min_score, None, 1) for f in files]
     with Pool(args.workers, initializer=_init_worker, initargs=(str(args.fc_model_dir), args.device)) as pool:
-        for path, status in pool.imap_unordered(_process, jobs):
-            print(f"{path}: {status}", flush=True)
+        for i, (path, status) in enumerate(pool.imap_unordered(_process, jobs), 1):
+            print(f"[{i}/{len(jobs)}] {path}: {status}", flush=True)
     merge(args.out)
 
 
