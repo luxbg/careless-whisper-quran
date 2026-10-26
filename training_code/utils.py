@@ -62,6 +62,9 @@ class Config:
     benchmark: int = 0
     usd_per_hour: float = 0.0
     validate_ckpt: str = None
+    lr_schedule: str = "plateau"
+    bucket_batches: bool = False
+    min_lr_ratio: float = 0.02
 
 def parse_cmdl():
     # parser
@@ -118,6 +121,12 @@ def parse_cmdl():
     parser.add_argument('--ckpt_every_n_steps', type=int, help="Step checkpoint interval (last 2 kept + last.ckpt)", default=500)
     parser.add_argument('--val_check_interval', type=float, help="Lightning val_check_interval (int = steps, float = epoch fraction)", default=1.0)
     parser.add_argument('--limit_val_batches', type=float, help="Lightning limit_val_batches", default=1.0)
+    parser.add_argument('--lr_schedule', choices=["plateau", "cosine"], default="plateau",
+                        help="plateau: upstream ReduceLROnPlateau per epoch; cosine: linear warmup (--warmup_steps) "
+                             "then cosine to --min_lr_ratio x LR at the last step, stepped every optimizer step")
+    parser.add_argument('--bucket_batches', action="store_true",
+                        help="batches of similar-length clips (needs a duration column in the TSVs)")
+    parser.add_argument('--min_lr_ratio', type=float, default=0.02, help="cosine schedule floor, fraction of the LR")
     parser.add_argument('--max_steps', type=int, help="Stop after this many optimizer steps (-1 = epochs decide)", default=-1)
     parser.add_argument('--benchmark', type=int, help="Time N training steps (no val/ckpts) and project the full run", default=0)
     parser.add_argument('--usd_per_hour', type=float, help="GPU price for the --benchmark cost projection", default=0.0)

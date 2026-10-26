@@ -1,3 +1,4 @@
+import math
 import json
 import os
 import sys
@@ -9,6 +10,7 @@ import whisper_rt
 import whisper_rt.tokenizer as whisper_tokenizer
 
 from torch import nn, Tensor
+from samplers import BucketBatchSampler
 from torch.optim.adamw import AdamW
 from training_code.utils import Config
 from whisper_rt import StreamingWhisper
@@ -20,9 +22,19 @@ def whitespace_normalizer(text: str) -> str:
     # non-English: keep diacritics (tashkeel errors must count), only collapse spaces
     return " ".join(text.split())
 from pytorch_lightning import LightningModule
-from torch.optim.lr_scheduler import LinearLR, ReduceLROnPlateau
+from torch.optim.lr_scheduler import LambdaLR, LinearLR, ReduceLROnPlateau
 from training_code.collators import WhisperDataCollatorWithPadding, LoRAWhisperDataCollatorWithPadding
 from training_code.datasets_classes import TIMIT, WAVsDataset, AlignedTextGridDataset, AlignedTextGridDatasetLMDB
+
+def cosine_warmup(warmup: int, total: int, floor: float):
+    """LR multiplier: linear 0 -> 1 over `warmup` steps, then cosine 1 -> floor at `total`."""
+    def f(step):
+        if step < warmup:
+            return (step + 1) / max(1, warmup)
+        p = min(1.0, (step - warmup) / max(1, total - warmup))
+        return floor + (1 - floor) * 0.5 * (1 + math.cos(math.pi * p))
+    return f
+
 
 class WhisperCustomModel(LightningModule):
     def __init__(self, cfg:Config, model_name="tiny", lang="en", train_dataset: str = None, eval_dataset: str = None, task="transcribe", load_offline_model: bool = True) -> None:
@@ -180,6 +192,16 @@ class LoRAStreamedWhisper(WhisperCustomModel):
 
         self._make_tokenizer()
         self.normalizer = EnglishTextNormalizer() if lang == "en" else whitespace_normalizer
+        if cfg.lora_ckpt:
+            # start from a trained LoRA (e.g. step 24,900) with a fresh optimizer and schedule; --ckpt resumes instead
+            lora = {k.removeprefix("model."): v for k, v in
+                    torch.load(cfg.lora_ckpt, map_location="cpu", weights_only=False)["state_dict"].items()}
+            own = self.model.state_dict()
+            bad = [k for k in lora if k not in own or own[k].shape != lora[k].shape]
+            if bad or not lora:
+                raise KeyError(f"--lora_ckpt {cfg.lora_ckpt}: {len(lora)} keys, mismatched {bad[:3]}")
+            self.model.load_state_dict(lora, strict=False)
+            print(f"loaded {len(lora)} LoRA tensors from {cfg.lora_ckpt}")
         self.model.encoder._use_mask(True)
         self.model.encoder.grad_checkpointing = cfg.grad_checkpointing
         # checkpoints hold only the LoRA weights (see on_save_checkpoint); the frozen base comes from --size
@@ -397,6 +419,9 @@ class LoRAStreamedWhisper(WhisperCustomModel):
             if self.cfg.grad_clip:
                 self.clip_gradients(optimizer, gradient_clip_val=self.cfg.grad_clip, gradient_clip_algorithm="norm")
             optimizer.step()
+            self.log("train/lr", optimizer.param_groups[0]["lr"], on_step=True, logger=True)
+            if self.cfg.lr_schedule == "cosine":
+                self.lr_schedulers().step()
         return loss
 
     def _forward_step(self, batch, step):
@@ -484,7 +509,9 @@ class LoRAStreamedWhisper(WhisperCustomModel):
     def on_train_epoch_start(self):
         random.seed(self.current_epoch + self.cfg.seed)
 
-    def on_train_epoch_end(self):        
+    def on_train_epoch_end(self):
+        if self.cfg.lr_schedule != "plateau":
+            return
         model_sched = self.lr_schedulers()
         metrics = self.trainer.callback_metrics
         val_loss = metrics.get("val/loss", metrics.get("val/loss_epoch"))
@@ -517,6 +544,13 @@ class LoRAStreamedWhisper(WhisperCustomModel):
                         eps=self.cfg.adam_epsilon)
         self.optimizer = optimizer
 
+        if self.cfg.lr_schedule == "cosine":
+            # stepped by hand after each optimizer step (manual optimization in streaming training)
+            self.scheduler = LambdaLR(self.optimizer, cosine_warmup(self.cfg.warmup_steps,
+                                                                    int(self.trainer.estimated_stepping_batches),
+                                                                    self.cfg.min_lr_ratio))
+            return [optimizer], [{"scheduler": self.scheduler, "interval": "step"}]
+
         scheduler = ReduceLROnPlateau(
             self.optimizer, 'min', patience=2, factor=0.5
         )
@@ -527,6 +561,14 @@ class LoRAStreamedWhisper(WhisperCustomModel):
     
     def train_dataloader(self):
         dataset = self.get_dataset(self.__train_dataset, "train")
+        if self.cfg.bucket_batches:
+            dur = dataset.ds_df["duration"].astype(float).tolist()
+            # one optimizer step per batch: the checkpoint's global_step = batches done (trainer.global_step
+            # still reads 0 when the first epoch's iterator is built, so on_load_checkpoint records it)
+            sampler = BucketBatchSampler(dur, self.cfg.batch_size, self.cfg.seed,
+                                         start_step=lambda: getattr(self, "_resume_step", 0))
+            return torch.utils.data.DataLoader(dataset, batch_sampler=sampler, num_workers=self.cfg.num_worker,
+                                               pin_memory=True, collate_fn=LoRAWhisperDataCollatorWithPadding())
         return torch.utils.data.DataLoader(dataset,
                         batch_size=self.cfg.batch_size,
                         drop_last=True, shuffle=True, num_workers=self.cfg.num_worker, pin_memory=True,
@@ -538,6 +580,9 @@ class LoRAStreamedWhisper(WhisperCustomModel):
                         batch_size=self.cfg.batch_size,
                         num_workers=self.cfg.num_worker, pin_memory=True,
                         collate_fn=LoRAWhisperDataCollatorWithPadding())
+
+    def on_load_checkpoint(self, checkpoint):
+        self._resume_step = int(checkpoint.get("global_step", 0))
 
     def on_save_checkpoint(self, checkpoint):
         checkpoint["dims"] = self.model.dims.__dict__

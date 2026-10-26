@@ -26,4 +26,9 @@ ds_paths = {
         split: os.path.join(os.environ.get('PREPARED_DIR', 'prepared'), f"{name}.tsv")
         for split, name in [('train', 'train'), ('val', 'validation'), ('test', 'test')]
     },
+    # quran/prepare_muaalem.py output; PREPARED_MUAALEM_DIR defaults to ./prepared-muaalem
+    'MUAALEM-ALIGNED': {
+        split: os.path.join(os.environ.get('PREPARED_MUAALEM_DIR', 'prepared-muaalem'), f"{name}.tsv")
+        for split, name in [('train', 'train'), ('val', 'validation'), ('test', 'test_unseen')]
+    },
 }

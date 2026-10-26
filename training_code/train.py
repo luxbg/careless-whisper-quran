@@ -61,7 +61,7 @@ def train_model(log_output_dir, check_output_dir, model_name, train_set, val_set
         every_n_train_steps=cfg.ckpt_every_n_steps
     )
 
-    callback_list = [checkpoint_callback, steps_ckpt_callback, LearningRateMonitor(logging_interval="epoch")]
+    callback_list = [checkpoint_callback, steps_ckpt_callback, LearningRateMonitor(logging_interval="step")]
     
     if cfg.early_stop:
         early_stop_callback = EarlyStopping(
@@ -172,6 +172,9 @@ if __name__ == "__main__":
         benchmark=args.benchmark,
         usd_per_hour=args.usd_per_hour,
         validate_ckpt=args.validate_ckpt,
+        lr_schedule=args.lr_schedule,
+        min_lr_ratio=args.min_lr_ratio,
+        bucket_batches=args.bucket_batches,
     )
     cfg.logger = args.logger
 
