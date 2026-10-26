@@ -28,7 +28,7 @@ import torch
 
 from whisper_rt.audio import SAMPLE_RATE, SpectrogramStream
 from whisper_rt.streaming_decoding import DecodingOptions
-from quran.scoring import collapse, score
+from quran.scoring import clip_key, label_confirm, load_labels, score, timing_confirm
 from quran.streaming_io import load_trained
 
 LOOKAHEAD_SAMPLES = 40 + 320  # MyStream's mel padding + 20 ms buffer on the first chunk
@@ -150,14 +150,9 @@ def main():
     ap.add_argument("--look-back", type=int, default=2, help="tokens re-checked for stability each chunk (upstream 2)")
     ap.add_argument("--max-tokens", type=int, default=0, help="cap new tokens per chunk (0 = upstream, ~28)")
     ap.add_argument("--no-repeat", type=int, default=0, help="ban repeated n-grams of this many tokens (0 = off)")
-    ap.add_argument("--fc-model-dir", type=Path, default=None,
-                    help="FastConformer ONNX dir: confirms reciter restarts from the audio (quran.scoring)")
     args = ap.parse_args()
 
-    fc = None
-    if args.fc_model_dir:
-        from quran.align import FastConformerAligner
-        fc = FastConformerAligner(args.fc_model_dir, threads=4)
+    labels = load_labels()  # ear-checked restarts; other clips are judged by commit timing (quran.scoring)
     model = load_trained(args.base, args.lora, args.device)
     df = pd.read_csv(args.tsv, sep="\t")
     df = df.sample(n=min(args.limit, len(df)), random_state=0) if args.limit else df
@@ -165,7 +160,7 @@ def main():
     report = {"base": str(args.base), "lora": str(args.lora), "tsv": str(args.tsv), "clips": len(df),
               "decode": {"look_back": args.look_back, "max_tokens": args.max_tokens, "no_repeat": args.no_repeat}, "results": {}}
     for chunk_ms in args.chunk_ms:
-        refs, hyps, wavs, audio_texts, stable_all, first_all, compute, audio_s = [], [], [], [], [], [], 0.0
+        refs, hyps, wavs, confirms, stable_all, first_all, compute, audio_s = [], [], [], [], [], [], 0.0
         t_start = time.time()
         for n, row in enumerate(df.itertuples(), 1):
             audio, sr = sf.read(row.wav_path, dtype="float32")
@@ -177,7 +172,9 @@ def main():
             refs.append(" ".join(ref_words))
             hyps.append(steps[-1][2] if steps else "")
             wavs.append(row.wav_path)
-            audio_texts.append(fc.transcribe(audio) if fc and collapse(hyps[-1], refs[-1])[1] else ("" if fc else None))
+            real = labels.get(clip_key(row.wav_path))
+            confirms.append(label_confirm(real) if real is not None else
+                            timing_confirm([(s[0], s[2]) for s in steps], hyps[-1], len(audio) / SAMPLE_RATE, refs[-1]))
             stable_all += stable
             first_all += first
             compute += [s[1] for s in steps]
@@ -192,7 +189,7 @@ def main():
             "wer": round(jiwer.wer(refs, hyps), 4),
             "cer": round(jiwer.cer(refs, hyps), 4),
             "restart_tolerant": restart_tolerant(refs, hyps),
-            "scoring": {k: v for k, v in score(refs, hyps, audio_texts if fc else None).items() if k != "per_clip"},
+            "scoring": {k: v for k, v in score(refs, hyps, confirms).items() if k != "per_clip"},
             "stable_lag_s": summarize(stable_all),
             "first_lag_s": summarize(first_all),
             "words_never_stable": sum(x is None for x in stable_all),

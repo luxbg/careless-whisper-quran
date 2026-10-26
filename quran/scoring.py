@@ -10,10 +10,15 @@ Here:
      one-word spans: same letters ignoring diacritics, or A a cut-off prefix of B), whose removal brings the
      hyp closer to the reference (so a real repeat in the ayah, e.g. «دَكًّا دَكًّا», is never removed).
      The first copy is dropped (the reciter's completed attempt is the second). `collapse`.
-  2. confirmation: a candidate counts as a restart only if an independent transcript of the same audio
-     (FastConformer greedy CTC, full context; or Muaalem's tarteel_transcript) also contains the doubled
-     span, compared on bare letters with spaces removed. Unconfirmed candidates stay errors and are listed
-     (likely decoder-made repeats).
+  2. confirmation: a candidate counts as a restart only if confirmed; unconfirmed ones stay errors (listed,
+     likely decoder-made repeats). Sources, in order:
+       - ear labels (`quran/assets/everyayah-test-restarts.json`, clip-level yes/no);
+       - timing (`timing_confirm`): in a real restart the second copy is committed while its audio arrives,
+         i.e. the gap between the two copies becoming stable is >= TIMING_MIN_RATIO of the time the span
+         takes this reciter. A decoder-made repeat lands within a chunk or two. On the 13 EveryAyah test
+         candidates of step 24,900 (all real by ear) the ratio was 0.57-0.98.
+     Not usable (checked 2026-10-26): FastConformer greedy transcripts and forced-alignment scores. It was
+     trained on ayah text too and drops repeats the ear confirms; clip duration vs reciter rate is too noisy.
   3. every remaining error chunk is classified: spacing only («فِي مَا» vs «فِيمَا»), tashkeel only (same
      letters), or letter (anything else, incl. missing/extra words); letter confusions are counted on
      bare letters.
@@ -26,13 +31,12 @@ from collections import Counter
 from typing import Callable, Dict, List, Optional, Sequence
 
 import jiwer
-from rapidfuzz import fuzz
 from rapidfuzz.distance import Levenshtein
 
 _DIACRITICS = re.compile("[ً-ْٰـۡ]")  # harakat, tanween, shadda, sukun, dagger alef, tatweel
 MAX_SPAN = 20
 SPAN_REL_DIST = 0.2
-CONFIRM_SCORE = 80
+TIMING_MIN_RATIO = 0.4
 
 
 def norm(text: str) -> str:
@@ -53,8 +57,10 @@ def _similar_spans(a: List[str], b: List[str]) -> bool:
 
 def collapse(hyp: str, ref: str, confirm: Optional[Callable[[dict], bool]] = None):
     """Greedy left-to-right restart removal. confirm(candidate) -> bool gates each one (None = accept all).
-    Returns (collapsed text, accepted candidates: dropped/kept span text, word index, length)."""
+    Returns (collapsed text, accepted candidates). A candidate has the dropped/kept span text, its length
+    and `orig_index`: where the dropped copy starts in the uncollapsed hyp."""
     h, ref = norm(hyp).split(), norm(ref)
+    pos = list(range(len(h)))
     cur = Levenshtein.distance(" ".join(h), ref)
     out, i = [], 0
     while i < len(h):
@@ -64,21 +70,54 @@ def collapse(hyp: str, ref: str, confirm: Optional[Callable[[dict], bool]] = Non
                 continue
             new = h[:i] + h[i + k:]
             d = Levenshtein.distance(" ".join(new), ref)
-            cand = {"index": i, "words": k, "dropped": " ".join(a), "kept": " ".join(b)}
+            cand = {"orig_index": pos[i], "words": k, "dropped": " ".join(a), "kept": " ".join(b)}
             if d < cur and (confirm is None or confirm(cand)):
                 out.append(cand)
-                h, cur = new, d
+                h, pos, cur = new, pos[:i] + pos[i + k:], d
                 break
         else:
             i += 1
     return " ".join(h), out
 
 
-def confirmed_by(cand: dict, audio_text: str) -> bool:
-    """True if the independent transcript also has the doubled span (bare letters, no spaces)."""
-    doubled = skeleton(cand["dropped"] + cand["kept"]).replace(" ", "")
-    hay = skeleton(audio_text).replace(" ", "")
-    return bool(hay) and fuzz.partial_ratio(doubled, hay) >= CONFIRM_SCORE
+def timing_confirm(steps: Sequence, hyp: str, duration_s: float, ref: str) -> Callable[[dict], bool]:
+    """steps: [(audio time s, hypothesis text)] after each streaming chunk, hyp: the final one."""
+    final = norm(hyp).split()
+    hist = [(t, norm(x).split()) for t, x in steps]
+    per_word = duration_s / max(1, len(norm(ref).split()))
+
+    def stable_at(n):
+        ok = [w[:n] == final[:n] for _, w in hist]
+        k = len(ok) - 1
+        while k > 0 and ok[k - 1]:
+            k -= 1
+        return hist[k][0]
+
+    def confirm(c):
+        i, k = c["orig_index"], c["words"]
+        if not hist or i + 2 * k > len(final):
+            return False
+        return stable_at(i + 2 * k) - stable_at(i + k) >= TIMING_MIN_RATIO * k * per_word
+    return confirm
+
+
+LABELS_PATH = __import__("pathlib").Path(__file__).resolve().parent / "assets" / "everyayah-test-restarts.json"
+
+
+def load_labels(path=LABELS_PATH) -> Dict[str, bool]:
+    """{"reciter/clip.flac": bool}"""
+    import json
+    return json.loads(path.read_text())["clips"] if path.exists() else {}
+
+
+def clip_key(wav_path: str) -> str:
+    p = str(wav_path).replace("\\", "/").split("/")
+    return "/".join(p[-2:])
+
+
+def label_confirm(real: Optional[bool]) -> Optional[Callable[[dict], bool]]:
+    """Clip-level ear label: True = the reciter repeats, False = said once, None = not labeled."""
+    return None if real is None else (lambda c: real)
 
 
 def _chunks(ref_w: List[str], hyp_w: List[str]):
@@ -120,10 +159,11 @@ def classify(ref: str, hyp: str):
     return classes, conf
 
 
-def score(refs: Sequence[str], hyps: Sequence[str], audio_texts: Optional[Sequence[Optional[str]]] = None,
-          top_confusions: int = 25) -> Dict:
-    """Corpus scores. audio_texts[i]: independent transcript of clip i (None = can't confirm, candidates
-    stay errors). Without audio_texts only the raw and unconfirmed (upper-bound) scores are given."""
+def score(refs: Sequence[str], hyps: Sequence[str],
+          confirms: Optional[Sequence[Optional[Callable[[dict], bool]]]] = None, top_confusions: int = 25) -> Dict:
+    """Corpus scores. confirms[i]: candidate -> bool for clip i (None = can't confirm, candidates stay
+    errors). Without confirms only the raw and unconfirmed (upper-bound) restart scores are given, and the
+    error classes are counted on the raw hyps."""
     refs = [norm(r) for r in refs]
     hyps = [norm(h) for h in hyps]
     any_ = [collapse(h, r) for r, h in zip(refs, hyps)]
@@ -132,9 +172,8 @@ def score(refs: Sequence[str], hyps: Sequence[str], audio_texts: Optional[Sequen
            "restart_any": {**_wer_cer(refs, [x[0] for x in any_]), "clips": sum(bool(x[1]) for x in any_)}}
     final = hyps
     per_clip = [{"candidates": x[1]} for x in any_]
-    if audio_texts is not None:
-        conf_ = [collapse(h, r, lambda c, at=at: confirmed_by(c, at)) if at else (h, [])
-                 for r, h, at in zip(refs, hyps, audio_texts)]
+    if confirms is not None:
+        conf_ = [collapse(h, r, cf) if cf else (h, []) for r, h, cf in zip(refs, hyps, confirms)]
         final = [x[0] for x in conf_]
         for pc, x in zip(per_clip, conf_):
             pc["confirmed"] = x[1]

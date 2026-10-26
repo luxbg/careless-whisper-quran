@@ -1,55 +1,37 @@
 """Re-score saved eval JSONs (quran.eval_streaming output) with quran.scoring.
 
-Audio is needed only for clips with a restart candidate: FastConformer's greedy transcript decides whether
-the repeat is really in the audio. Clip paths in the JSON are box paths; --audio-dir finds them by name.
+Saved JSONs hold only final transcripts, so restarts are confirmed by the ear labels
+(quran/assets/everyayah-test-restarts.json) alone; unlabeled candidates stay errors and are listed.
+New candidates (another checkpoint) need labels, or a fresh eval_streaming run (commit-timing check).
 
-  python -m quran.rescore runs/eval.json --audio-dir hf_work/ea_test --fc-model-dir fc --out runs/eval-rescored.json
+  python -m quran.rescore runs/eval.json --out runs/eval-rescored.json --show 20
 """
 import argparse
 import json
 from pathlib import Path
 
-import soundfile as sf
-
-from quran.align import FastConformerAligner
-from quran.scoring import collapse, score
+from quran.scoring import clip_key, label_confirm, load_labels, score
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("eval_json", type=Path)
-    ap.add_argument("--audio-dir", type=Path, required=True)
-    ap.add_argument("--fc-model-dir", type=Path, required=True)
     ap.add_argument("--out", type=Path, default=None)
-    ap.add_argument("--show", type=int, default=0, help="print N clips with restart candidates")
+    ap.add_argument("--show", type=int, default=0, help="print N clips with unconfirmed repeat candidates")
     args = ap.parse_args()
 
-    files = {p.name: p for p in args.audio_dir.rglob("*.flac")}
-    fc = FastConformerAligner(args.fc_model_dir, threads=4)
+    labels = load_labels()
     report = json.loads(args.eval_json.read_text())
-    cache, out = {}, {}
+    out = {}
     for chunk, res in report["results"].items():
         clips = res["clips"]
-        refs, hyps = [c["ref"] for c in clips], [c["hyp"] for c in clips]
-        audio_texts = []
-        for c in clips:
-            name = Path(c["wav"]).name
-            if not collapse(c["hyp"], c["ref"])[1]:
-                audio_texts.append("")  # no candidate: nothing to confirm
-                continue
-            if name not in cache:
-                audio, _ = sf.read(files[name], dtype="float32")
-                cache[name] = fc.transcribe(audio)
-            audio_texts.append(cache[name])
-        s = score(refs, hyps, audio_texts)
+        keys = [clip_key(c["wav"]) for c in clips]
+        s = score([c["ref"] for c in clips], [c["hyp"] for c in clips], [label_confirm(labels.get(k)) for k in keys])
         shown = 0
-        for c, pc, at in zip(clips, s["per_clip"], audio_texts):
-            if pc["candidates"] and shown < args.show:
+        for k, pc in zip(keys, s["per_clip"]):
+            if len(pc["candidates"]) > len(pc["confirmed"]) and shown < args.show:
                 shown += 1
-                print(f"--- {Path(c['wav']).name}  confirmed {len(pc['confirmed'])}/{len(pc['candidates'])}")
-                for x in pc["candidates"]:
-                    print(f"  repeat: {x['dropped']} | {x['kept']}")
-                print(f"  FC: {at}")
+                print(f"--- unconfirmed {k}: " + " | ".join(x["kept"] for x in pc["candidates"]))
         out[chunk] = {k: v for k, v in s.items() if k != "per_clip"}
         print(chunk, json.dumps(out[chunk], ensure_ascii=False))
     if args.out:

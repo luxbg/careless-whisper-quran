@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from quran.scoring import classify, collapse, confirmed_by, norm, score  # noqa: E402
+from quran.scoring import classify, collapse, label_confirm, norm, score, timing_confirm  # noqa: E402
 
 # 8:26, step 24,900 @300 ms: copies differ by one vowel (النَّاسَ / النَّاسُ)
 REF_826 = "أَنْ يَتَخَطَّفَكُمُ النَّاسُ فَآوَاكُمْ وَأَيَّدَكُمْ"
@@ -33,18 +33,26 @@ def test_real_repeat_in_ayah_kept():
     assert text == norm(ref) and not c
 
 
+def _steps(times_words):
+    """[(t, n words of HYP_826 committed)] -> streaming steps"""
+    w = norm(HYP_826).split()
+    return [(t, " ".join(w[:n])) for t, n in times_words]
+
+
+def test_timing_confirm():
+    # HYP_826 = 3-word span twice + 2 words; clip 6 s for 5 ref words -> 1.2 s/word, span ~3.6 s
+    real = _steps([(0.3, 1), (1.2, 3), (2.4, 4), (4.5, 6), (6.0, 8)])   # 2nd copy stable 3.3 s after 1st
+    fake = _steps([(0.3, 1), (1.2, 3), (1.5, 6), (2.4, 7), (6.0, 8)])   # 2nd copy within one chunk
+    assert collapse(HYP_826, REF_826, timing_confirm(real, HYP_826, 6.0, REF_826))[0] == norm(REF_826)
+    assert collapse(HYP_826, REF_826, timing_confirm(fake, HYP_826, 6.0, REF_826))[1] == []
+
+
 def test_unconfirmed_repeat_stays_error():
-    # the audio transcript has one copy only -> decoder-made repeat, not forgiven
-    audio_one_copy = "ان يتخطفكم الناس فاواكم وايدكم"
-    audio_two_copies = "ان يتخطفكم الناس ان يتخطفكم الناس فاواكم وايدكم"
-    _, cands = collapse(HYP_826, REF_826)
-    assert not confirmed_by(cands[0], audio_one_copy)
-    assert confirmed_by(cands[0], audio_two_copies)
-    s = score([REF_826], [HYP_826], [audio_one_copy])
+    s = score([REF_826], [HYP_826], [label_confirm(False)])
     assert s["restart_confirmed"]["restarts"] == 0 and s["restart_confirmed"]["unconfirmed_repeats"] == 1
     assert s["restart_confirmed"]["wer"] == s["raw"]["wer"] > 0
-    s = score([REF_826], [HYP_826], [audio_two_copies])
-    assert s["restart_confirmed"]["wer"] == 0
+    assert score([REF_826], [HYP_826], [None])["restart_confirmed"]["wer"] > 0
+    assert score([REF_826], [HYP_826], [label_confirm(True)])["restart_confirmed"]["wer"] == 0
 
 
 def test_classes():

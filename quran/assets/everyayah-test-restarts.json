@@ -1,0 +1,18 @@
+{
+ "_note": "EveryAyah test clips (meta/test.tsv): does the reciter really repeat the span the model wrote twice? Ear-checked by the user 2026-10-26 (step 24,900 @300 ms candidates). true = repeats.",
+ "clips": {
+  "abu_bakr_ash-shaatree/002-00010.flac": true,
+  "ahmed_ibn_ali_al_ajamy/002-01370.flac": true,
+  "akram_alalaqimy/003-00990.flac": true,
+  "ahmed_ibn_ali_al_ajamy/002-01310.flac": true,
+  "abdurrahmaan_as-sudais/001-01680.flac": true,
+  "salaah_abdulrahman_bukhatir/010-01150.flac": true,
+  "maher_al_muaiqly/006-01360.flac": true,
+  "ahmed_ibn_ali_al_ajamy/003-00150.flac": true,
+  "ahmed_ibn_ali_al_ajamy/011-01330.flac": true,
+  "ghamadi/004-01330.flac": true,
+  "muhammad_abdulkareem/008-00030.flac": true,
+  "maher_al_muaiqly/006-01490.flac": true,
+  "saood_ash-shuraym/010-01310.flac": true
+ }
+}
