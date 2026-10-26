@@ -14,7 +14,7 @@ HF_REPO=${HF_REPO:-Luxbg/quran-turbo-streaming-lora}
 LORA=$ROOT/models/step24900.ckpt
 OUT=$ROOT/prepared-muaalem-eval
 DEC=(--look-back 8 --max-tokens 8)
-GROUPS=(--group-by moshaf_id style reciter)
+GROUP_BY=(--group-by moshaf_id style reciter)
 
 if [ -z "${TMUX:-}" ]; then
   mkdir -p runs
@@ -44,15 +44,15 @@ cp "$OUT"/*.tsv runs/ 2>/dev/null || true
 
 E="$PY -m quran.eval_streaming --base $BASE_PT --device cuda --limit 0 --progress-every 50"
 log "evals start (4 in parallel)"
-$E --offline --tsv "$OUT/test_unseen.tsv" "${GROUPS[@]}" --out runs/offline-unseen.json > runs/offline-unseen.log 2>&1 &&
-  $E --offline --tsv "$OUT/seen.tsv" "${GROUPS[@]}" --out runs/offline-seen.json > runs/offline-seen.log 2>&1 &&
+$E --offline --tsv "$OUT/test_unseen.tsv" "${GROUP_BY[@]}" --out runs/offline-unseen.json > runs/offline-unseen.log 2>&1 &&
+  $E --offline --tsv "$OUT/seen.tsv" "${GROUP_BY[@]}" --out runs/offline-seen.json > runs/offline-seen.log 2>&1 &&
   $E --offline --tsv "$PREPARED_DIR/test.tsv" --limit 300 --group-by reciter --out runs/offline-everyayah.json > runs/offline-everyayah.log 2>&1 &
 P1=$!
-$E --lora "$LORA" --chunk-ms 300 "${DEC[@]}" --tsv "$OUT/test_unseen.tsv" "${GROUPS[@]}" --out runs/s24900-300-unseen.json > runs/s24900-300-unseen.log 2>&1 &&
-  $E --lora "$LORA" --chunk-ms 300 "${DEC[@]}" --tsv "$OUT/seen.tsv" "${GROUPS[@]}" --out runs/s24900-300-seen.json > runs/s24900-300-seen.log 2>&1 &
+$E --lora "$LORA" --chunk-ms 300 "${DEC[@]}" --tsv "$OUT/test_unseen.tsv" "${GROUP_BY[@]}" --out runs/s24900-300-unseen.json > runs/s24900-300-unseen.log 2>&1 &&
+  $E --lora "$LORA" --chunk-ms 300 "${DEC[@]}" --tsv "$OUT/seen.tsv" "${GROUP_BY[@]}" --out runs/s24900-300-seen.json > runs/s24900-300-seen.log 2>&1 &
 P2=$!
-$E --lora "$LORA" --chunk-ms 600 "${DEC[@]}" --tsv "$OUT/test_unseen.tsv" "${GROUPS[@]}" --out runs/s24900-600-unseen.json > runs/s24900-600-unseen.log 2>&1 &&
-  $E --lora "$LORA" --chunk-ms 600 "${DEC[@]}" --tsv "$OUT/seen.tsv" "${GROUPS[@]}" --out runs/s24900-600-seen.json > runs/s24900-600-seen.log 2>&1 &
+$E --lora "$LORA" --chunk-ms 600 "${DEC[@]}" --tsv "$OUT/test_unseen.tsv" "${GROUP_BY[@]}" --out runs/s24900-600-unseen.json > runs/s24900-600-unseen.log 2>&1 &&
+  $E --lora "$LORA" --chunk-ms 600 "${DEC[@]}" --tsv "$OUT/seen.tsv" "${GROUP_BY[@]}" --out runs/s24900-600-seen.json > runs/s24900-600-seen.log 2>&1 &
 P3=$!
 FAIL=0
 for p in $P1 $P2 $P3; do wait $p || FAIL=1; done
