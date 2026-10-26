@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Training Control Room</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#14161a;--muted:#6b7280;--line:#e5e7eb;--accent:#0f766e;--accent2:#14b8a6;--warn:#b45309;--bad:#b91c1c;--good:#15803d;--bar:#e6f4f1}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1115;--card:#171a21;--fg:#e8eaed;--muted:#9aa3ae;--line:#262b35;--accent:#2dd4bf;--accent2:#5eead4;--warn:#f59e0b;--bad:#f87171;--good:#4ade80;--bar:#12302c}}
+:root[data-theme=dark]{--bg:#0f1115;--card:#171a21;--fg:#e8eaed;--muted:#9aa3ae;--line:#262b35;--accent:#2dd4bf;--accent2:#5eead4;--warn:#f59e0b;--bad:#f87171;--good:#4ade80;--bar:#12302c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:20px 16px 40px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+h1{font-size:20px;margin:0;font-weight:650;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13px}
+.live{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--good);box-shadow:0 0 0 0 var(--good);animation:p 2s infinite}
+.dot.stale{background:var(--warn);animation:none}
+@keyframes p{0%{box-shadow:0 0 0 0 rgba(21,128,61,.5)}70%{box-shadow:0 0 0 8px rgba(21,128,61,0)}100%{box-shadow:0 0 0 0 rgba(21,128,61,0)}}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+@media(max-width:760px){.grid{grid-template-columns:repeat(2,1fr)}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.k{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.v{font-size:24px;font-weight:650;margin-top:4px;font-variant-numeric:tabular-nums}
+.v small{font-size:13px;color:var(--muted);font-weight:500}
+.meter{height:6px;background:var(--bar);border-radius:6px;margin-top:10px;overflow:hidden}
+.meter>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:6px;transition:width .6s}
+h2{font-size:15px;margin:22px 0 10px;font-weight:650}
+.tablewrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+th,td{padding:12px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em;background:transparent}
+tr:last-child td{border-bottom:0}
+td.set{font-weight:600;white-space:nowrap}
+td.set .sub{font-weight:400}
+.wer{font-size:20px;font-weight:650;font-variant-numeric:tabular-nums}
+.cer{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.page{font-size:12px;margin-top:2px}
+.pill{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+.mini{height:4px;background:var(--bar);border-radius:4px;margin-top:6px;overflow:hidden;width:120px}
+.mini>i{display:block;height:100%;background:var(--accent)}
+.good{color:var(--good)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.runs{display:grid;gap:8px}
+.run{display:grid;grid-template-columns:220px 1fr 140px;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+@media(max-width:760px){.run{grid-template-columns:1fr}}
+.run .name{font-weight:600}
+.run .bar{height:8px;background:var(--bar);border-radius:8px;overflow:hidden}
+.run .bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .6s}
+.run .meta{font-size:12px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+.conf{display:flex;flex-wrap:wrap;gap:8px}
+.chip{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:15px}
+.chip b{font-size:12px;color:var(--muted);margin-left:6px}
+.ar{font-family:"Geeza Pro","Noto Naskh Arabic",serif}
+footer{margin-top:24px;color:var(--muted);font-size:12px}
+
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:18px 0 16px;overflow-x:auto}
+.tab{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);padding:9px 14px;font:600 13px/1 inherit;cursor:pointer;white-space:nowrap}
+.tab.on{color:var(--fg);border-bottom-color:var(--accent)}
+.pane{display:none}.pane.on{display:block}
+.term{background:#0b0d10;color:#d6dde6;border-radius:10px;padding:12px 14px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;height:62vh;overflow-y:auto;border:1px solid var(--line)}
+.term .ts{color:#5eead4}.term .er{color:#f87171}
+.loglist{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.lbtn{border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:999px;padding:4px 11px;font-size:12px;cursor:pointer}
+.lbtn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.spark{width:100%;height:46px;margin-top:8px;display:block}
+.spark polyline{fill:none;stroke:var(--accent);stroke-width:2;vector-effect:non-scaling-stroke}
+.stage{font:13px/1.7 ui-monospace,Menlo,monospace}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:13px}.kv b{color:var(--muted);font-weight:500}
+@media (max-width:640px){.term{height:55vh}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div><h1>Training Control Room</h1>
+      <div class="sub" id="subtitle">Option A pilot · LoRA r128 attention + MLP · distillation from base · batch 24 · LR 5e-5</div></div>
+    <div class="live"><span class="dot" id="dot"></span><span id="updated">connecting…</span></div>
+  </header>
+
+  <div class="tabs" id="tabs">
+    <button class="tab on" data-p="ov">Overview</button><button class="tab" data-p="logs">Live logs</button>
+    <button class="tab" data-p="sys">System</button><button class="tab" data-p="acc">Accuracy</button><button class="tab" data-p="sess">Mac session log</button>
+  </div>
+
+  <section class="pane on" id="ov">
+    <div class="grid">
+      <div class="card"><div class="k">Training step</div><div class="v" id="step">–</div><div class="meter"><i id="stepBar" style="width:0"></i></div><div class="sub" id="speed" style="margin-top:6px"></div></div>
+      <div class="card"><div class="k">Loss · distillation</div><div class="v" id="loss">–</div><div class="sub" id="kd"></div><svg class="spark" id="lossSpark" viewBox="0 0 100 40" preserveAspectRatio="none"><polyline/></svg></div>
+      <div class="card"><div class="k">GPU</div><div class="v" id="gpuU">–</div><div class="meter"><i id="gpuBar" style="width:0"></i></div><div class="sub" id="gpuM" style="margin-top:6px"></div></div>
+      <div class="card"><div class="k">Box time · cost</div><div class="v" id="cost">–</div><div class="sub" id="rate"></div><div class="sub" id="credit"></div></div>
+    </div>
+    <h2>Stages</h2><div class="card stage" id="stages"><span class="sub">waiting…</span></div>
+    <h2>Latest output <span class="pill" id="newestName"></span></h2><div class="term" id="newest" style="height:30vh"></div>
+  </section>
+
+  <section class="pane" id="logs">
+    <div class="loglist" id="loglist"></div>
+    <div class="term" id="term"></div>
+    <div class="sub" style="margin-top:6px">Last 80 lines of each log in runs/ on the box, refreshed every 10 s. Progress bars show only their latest state.</div>
+  </section>
+
+  <section class="pane" id="sys">
+    <div class="grid">
+      <div class="card"><div class="k">CPU</div><div class="v" id="cpu">–</div><div class="meter"><i id="cpuBar" style="width:0"></i></div><div class="sub" id="cpuSub" style="margin-top:6px"></div><svg class="spark" id="cpuSpark" viewBox="0 0 100 40" preserveAspectRatio="none"><polyline/></svg></div>
+      <div class="card"><div class="k">RAM</div><div class="v" id="ram">–</div><div class="meter"><i id="ramBar" style="width:0"></i></div><div class="sub" id="ramSub" style="margin-top:6px"></div></div>
+      <div class="card"><div class="k">Disk /workspace</div><div class="v" id="disk">–</div><div class="meter"><i id="diskBar" style="width:0"></i></div><div class="sub" id="diskSub" style="margin-top:6px"></div></div>
+      <div class="card"><div class="k">GPU utilization</div><div class="v" id="gpu2">–</div><div class="meter"><i id="gpu2Bar" style="width:0"></i></div><div class="sub" id="gpu2Sub" style="margin-top:6px"></div><svg class="spark" id="gpuSpark" viewBox="0 0 100 40" preserveAspectRatio="none"><polyline/></svg></div>
+      <div class="card"><div class="k">GPU memory</div><div class="v" id="vram">–</div><div class="meter"><i id="vramBar" style="width:0"></i></div><div class="sub" id="vramSub" style="margin-top:6px"></div></div>
+      <div class="card"><div class="k">Network · data</div><div class="kv" id="net"></div></div>
+    </div>
+    <h2>Top processes <span class="pill">%CPU · RSS KB · seconds · command</span></h2><div class="term" id="procs" style="height:auto;max-height:40vh"></div>
+  </section>
+
+  <section class="pane" id="acc">
+    <div class="tablewrap"><table>
+      <thead><tr><th>Eval set · 300 ms streaming</th><th>Base model<br>offline (target)</th><th>Step 24,900<br>(app now)</th><th>Pilot</th></tr></thead>
+      <tbody id="tbody"></tbody></table></div>
+    <div class="sub" style="margin-top:6px">WER, diacritics kept. Wrong words per mushaf page ≈ WER × 128. The pilot is a few % of an epoch: the trend matters, not beating 24,900 yet.</div>
+  </section>
+
+  <section class="pane" id="sess">
+    <div class="term" id="session"></div>
+    <div class="sub" style="margin-top:6px">Every command Claude ran on the box, from runs-box/session.log on the Mac.</div>
+  </section>
+
+  <footer>Box → vast/status_json.py → vast/dashboard_poll.sh (Mac, every 10 s). Logs also sync to HF results/optA-pilot/ every 5 min.</footer>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const pct=x=>(x*100).toFixed(2)+"%", gb=b=>(b/2**30).toFixed(b<10*2**30?1:0)+" GB";
+const esc=t=>t.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+const fmt=l=>{l=esc(l);if(/error|traceback|failed|exception/i.test(l))return `<span class="er">${l}</span>`;return l.replace(/^(\[[\d\-T:]+Z\])/,'<span class="ts">$1</span>')};
+const hist={cpu:[],gpu:[],loss:[]};
+function spark(id,arr,max){const n=arr.length;if(n<2)return;const m=max??Math.max(...arr)*1.1||1;
+  $(id).querySelector("polyline").setAttribute("points",arr.map((v,i)=>`${(i/(n-1)*100).toFixed(1)},${(40-v/m*38).toFixed(1)}`).join(" "))}
+function push(a,v){if(v==null||isNaN(v))return;a.push(v);if(a.length>180)a.shift()}
+function setTerm(el,lines){const atEnd=el.scrollTop+el.clientHeight>=el.scrollHeight-30;el.innerHTML=lines.map(fmt).join("\n");if(atEnd)el.scrollTop=el.scrollHeight}
+let curLog=null;
+document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tab,.pane").forEach(x=>x.classList.remove("on"));b.classList.add("on");$(b.dataset.p).classList.add("on");try{localStorage.setItem("tab",b.dataset.p)}catch(e){}});
+try{const t=localStorage.getItem("tab");if(t)document.querySelector(`.tab[data-p=${t}]`)?.click()}catch(e){}
+const SETS=[["unseen","Unseen reciters","Amer + Al-Akhdar"],["everyayah","EveryAyah test","300 clips"]];
+const KNOWN={unseen:[.0047,.0331],everyayah:[.0081,.0462]};
+function cls(w){const p=w*128;return p<=1?"good":p<=3?"warn":"bad"}
+const done=w=>`<div class="wer ${cls(w)}">${pct(w)}</div><div class="page ${cls(w)}">≈ ${(w*128).toFixed(1)} words/page</div>`;
+function cell(r){if(!r)return'<span class="cer">after training</span>';if(r.state==="done")return done(r.wer)+`<div class="cer">CER ${pct(r.cer)}</div>`;
+  if(r.state==="error")return'<span class="bad">error</span>';return `<span class="pill">running</span><div class="cer" style="margin-top:6px">${r.n}/${r.total??"?"} · CER so far ${r.cer!=null?pct(r.cer):"–"}</div>`}
+async function tick(){
+  try{
+    const [s,b,se]=await Promise.all(["status.json","billing.json","session.json"].map(f=>fetch(f+"?"+Date.now()).then(r=>r.json()).catch(()=>null)));
+    if(!s)throw 0;
+    const age=Date.now()/1000-s.time;$("dot").className="dot"+(age>60?" stale":"");$("updated").textContent=`updated ${Math.round(age)} s ago`;
+    // overview
+    const t=s.train,M=s.max_steps||1500;
+    if(t&&t.step){$("step").innerHTML=`${t.step}<small> / ${M}</small>`;$("stepBar").style.width=(t.step/M*100)+"%";
+      $("speed").textContent=`${t.s_per_step.toFixed(2)} s/step · ~${Math.round((M-t.step)*t.s_per_step/60)} min left`;
+      $("loss").textContent=t.loss.toFixed(3);$("kd").textContent=t.kd!=null?`distillation (KL) ${t.kd.toFixed(3)}`:"";push(hist.loss,t.loss);spark("lossSpark",hist.loss)}
+    else $("step").innerHTML=`<small>${t?"starting":"prep / setup first"}</small>`;
+    const g=s.sys?.gpu||[],[gu,gm,gt,gp,gl,gc]=[+g[1],+g[2],+g[3],+g[4],+g[5],+g[6]];
+    $("gpuU").innerHTML=`${gu}<small>%</small>`;$("gpuBar").style.width=gu+"%";$("gpuM").textContent=`${(gm/1024).toFixed(1)} / ${(gt/1024).toFixed(0)} GB · ${Math.round(gp)} W · ${gc}°C`;
+    if(b){const h=(Date.now()/1000-b.start)/3600;$("cost").innerHTML=`${h.toFixed(1)}<small> h</small> · $${(h*b.dph).toFixed(2)}`;
+      $("rate").textContent=`$${b.dph.toFixed(3)}/h · ${b.gpu} · ${b.status}`;$("credit").textContent=`Vast credit $${b.credit.toFixed(2)}`}
+    $("stages").innerHTML=(s.stages||[]).map((l,i,a)=>`<div class="${i===a.length-1?"good":"sub"}">${esc(l)}</div>`).join("")||'<span class="sub">waiting for the pilot to start…</span>';
+    $("newestName").textContent=s.log_name||"";setTerm($("newest"),s.log||[]);
+    // logs
+    const names=Object.keys(s.logs||{});if(!curLog||!names.includes(curLog))curLog=names[0];
+    $("loglist").innerHTML=names.map(n=>`<button class="lbtn${n===curLog?" on":""}" data-n="${n}">${n}</button>`).join("");
+    $("loglist").querySelectorAll(".lbtn").forEach(x=>x.onclick=()=>{curLog=x.dataset.n;tick()});
+    setTerm($("term"),(s.logs||{})[curLog]||["(empty)"]);
+    // system
+    const y=s.sys;if(y){
+      push(hist.cpu,y.cpu_pct);push(hist.gpu,gu);
+      $("cpu").innerHTML=`${(y.cpu_pct??0).toFixed(0)}<small>%</small>`;$("cpuBar").style.width=(y.cpu_pct??0)+"%";$("cpuSub").textContent=`${y.cores} cores · load ${y.load.map(x=>x.toFixed(1)).join(" ")}`;spark("cpuSpark",hist.cpu,100);
+      const rp=y.ram_used/y.ram_total*100;$("ram").innerHTML=`${gb(y.ram_used)}`;$("ramBar").style.width=rp+"%";$("ramSub").textContent=`of ${gb(y.ram_total)} · ${rp.toFixed(0)}%`;
+      const dp=y.disk_used/y.disk_total*100;$("disk").innerHTML=`${gb(y.disk_used)}`;$("diskBar").style.width=dp+"%";$("diskSub").textContent=`of ${gb(y.disk_total)} · ${dp.toFixed(0)}%`;
+      $("gpu2").innerHTML=`${gu}<small>%</small>`;$("gpu2Bar").style.width=gu+"%";$("gpu2Sub").textContent=`${g[0]} · ${Math.round(gp)} / ${Math.round(gl)} W · ${gc}°C · ${g[7]} MHz`;spark("gpuSpark",hist.gpu,100);
+      $("vram").innerHTML=`${(gm/1024).toFixed(1)}<small> GB</small>`;$("vramBar").style.width=(gm/gt*100)+"%";$("vramSub").textContent=`of ${(gt/1024).toFixed(0)} GB`;
+      $("net").innerHTML=(s.log||[]).filter(l=>/^\[(net|disk)\]/.test(l)).map(l=>{const m=l.match(/^\[(\w+)\]\s*(.*)$/);return `<b>${m[1]}</b><span>${esc(m[2])}</span>`}).join("")||'<span class="sub">–</span>';
+      setTerm($("procs"),y.procs||[])}
+    // accuracy
+    const by=Object.fromEntries((s.runs||[]).map(r=>[r.name,r]));
+    $("tbody").innerHTML=SETS.map(([k,tt,d])=>`<tr><td class="set">${tt}<div class="sub">${d}</div></td><td>${done(KNOWN[k][0])}</td><td>${done(KNOWN[k][1])}</td><td>${cell(by["optA-300-"+k])}</td></tr>`).join("");
+    if(se)setTerm($("session"),se.lines||[]);
+  }catch(e){$("dot").className="dot stale";$("updated").textContent="waiting for data…"}
+}
+tick();setInterval(tick,10000);
+</script>
+</body>
+</html>

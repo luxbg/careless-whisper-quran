@@ -5,7 +5,7 @@
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OUT=$REPO/hf_work/dashboard
 mkdir -p "$OUT"
-cp "$REPO/vast/${DASH:-dashboard_pilot.html}" "$OUT/index.html"   # DASH=dashboard.html for the baseline view
+cp "$REPO/vast/${DASH:-dashboard_full.html}" "$OUT/index.html"   # DASH=dashboard.html for the baseline view
 read -r ID PORT HOST < "$REPO/runs-box/BOX"
 i=0
 while true; do
@@ -22,6 +22,7 @@ print(json.dumps({"gpu": inst.get("gpu_name"), "dph": inst.get("dph_total"), "st
                   "status": inst.get("actual_status"), "credit": user.get("credit")}))
 PY
   fi
+  tail -n 300 "$REPO/runs-box/session.log" | "$REPO/.venv/bin/python" -c "import json,sys; print(json.dumps({'lines': sys.stdin.read().splitlines()}, ensure_ascii=False))" > "$OUT/session.tmp" && mv "$OUT/session.tmp" "$OUT/session.json"
   i=$((i + 1))
   sleep 10
 done
