@@ -15,7 +15,7 @@ IMAGE = "pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime"
 KEY = str(Path.home() / ".ssh/vastai_quran")
 QUERY = ('num_gpus=1 verified=true gpu_ram>=23 compute_cap>=800 reliability>0.99 disk_space>=200 '
          'cpu_cores_effective>=12 inet_down>=500 direct_port_count>0 rentable=true '
-         'gpu_name in ["RTX 4090","A100 SXM4","A100 PCIE"]')
+         'gpu_name in ["RTX 4090","RTX 5090","A100 SXM4","A100 PCIE"]')
 
 
 def vast(*args):
