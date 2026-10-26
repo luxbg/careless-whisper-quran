@@ -20,7 +20,7 @@ else
   cp requirements-quran.txt /tmp/req.txt
 fi
 "$PY" -m pip install -q --upgrade pip
-"$PY" -m pip install -q -r /tmp/req.txt hf_transfer
+"$PY" -m pip install -q -r /tmp/req.txt hf_transfer "huggingface_hub[cli]" "brotli>=1.2"  # .venv/bin/hf for logs sync + data
 
 "$PY" - <<'PYEOF'
 import torch, onnxruntime as ort
