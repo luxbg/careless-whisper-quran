@@ -57,7 +57,7 @@ export PREPARED_DIR=$FULL_EA PREPARED_MUAALEM_DIR=$FULL_MUA
 OUT=$ROOT/runs-full
 mkdir -p "$OUT"
 tmux new-session -d -s hfsync-full "while true; do $ROOT/.venv/bin/hf upload $HF_REPO $ROOT/runs results/optA-full --private --include 'full-*.log' --include 'train-full.log' --include '*.csv' --include 'gpu.log' --commit-message 'optA full logs' >> $ROOT/runs/hf_sync_full.log 2>&1; [ -f $ROOT/runs/FULL-DONE ] && exit 0; sleep 600; done" 2>/dev/null || true
-tmux new-session -d -s ckptsync "while true; do sleep 3600; d=\$(ls -td $OUT/ckpts/*/ 2>/dev/null | head -1); [ -n \"\$d\" ] && $ROOT/.venv/bin/hf upload $HF_REPO \$d optA-full/ckpts --private --include '*.ckpt' --commit-message 'optA full ckpts' >> $ROOT/runs/hf_sync_full.log 2>&1; [ -f $ROOT/runs/FULL-DONE ] && exit 0; done" 2>/dev/null || true
+tmux new-session -d -s ckptsync "bash $ROOT/vast/ckpt_sync.sh $OUT optA-full/ckpts $ROOT/runs/FULL-DONE" 2>/dev/null || true
 log "full train: r128 + mlp128, kd 1, batch 24, LR $LR, 3 epochs, early stop"
 for attempt in $(seq 1 20); do
   if "$PY" training_code/train.py "${TRAIN_ARGS[@]}" --name optA-full --epochs 3 --early_stop --out_dir "$OUT" \
