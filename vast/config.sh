@@ -4,6 +4,7 @@ FC_DIR=$ROOT/fc                       # FastConformer ONNX (copied by push.sh; g
 BASE_PT=$ROOT/models/quran-turbo.pt   # converted by setup.sh
 export PREPARED_DIR=$ROOT/prepared
 export EVERYAYAH_DELETE_SHARDS=1      # delete each parquet shard after it's converted
+export MUAALEM_DELETE_SHARDS=1        # same for Muaalem full-file mode (else ~80 GB of parquets pile up in the HF cache)
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 export PYTHONUNBUFFERED=1             # logs piped through tee show up live
 PY=$ROOT/.venv/bin/python
