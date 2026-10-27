@@ -211,6 +211,7 @@ def main():
 
     fs = HfFileSystem()
     files = sorted(p.split(f"{REPO}/", 1)[1] for p in fs.glob(f"datasets/{REPO}/moshaf_*/*.parquet"))
+    files = [f for f in files if not f.startswith("moshaf_metadata/")]  # metadata table, not audio
     if args.moshafs:
         files = [f for f in files if f.split("/")[0].removeprefix("moshaf_") in set(args.moshafs)]
     if args.files_per_moshaf:
