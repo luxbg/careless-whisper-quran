@@ -126,7 +126,10 @@ footer{margin-top:24px;color:var(--muted);font-size:12px}
     <div class="tablewrap"><table>
       <thead><tr><th>Eval set · 300 ms streaming</th><th>Base model<br>offline (target)</th><th>Step 24,900<br>(app now)</th><th>Pilot</th></tr></thead>
       <tbody id="tbody"></tbody></table></div>
-    <div class="sub" style="margin-top:6px">WER, diacritics kept. Wrong words per mushaf page ≈ WER × 128. The pilot is a few % of an epoch: the trend matters, not beating 24,900 yet.</div>
+    <div class="sub" style="margin-top:6px">WER, diacritics kept. Wrong words per mushaf page ≈ WER × 128. Pilot = 1,500 steps (3% of the full run).</div>
+    <h2>Validation during training <span class="pill">teacher-forced, EveryAyah + Muaalem val · not the same scale as streaming above</span></h2>
+    <div class="tablewrap"><table><thead><tr><th>Run</th><th>Step</th><th>Epoch</th><th>WER</th><th>CER</th><th>Loss</th></tr></thead><tbody id="vbody"></tbody></table></div>
+    <div class="sub" style="margin-top:6px">Full run validates every quarter epoch (~4,340 steps) on the whole val set; early stop keeps the best two.</div>
   </section>
 
   <section class="pane" id="sess">
@@ -134,7 +137,7 @@ footer{margin-top:24px;color:var(--muted);font-size:12px}
     <div class="sub" style="margin-top:6px">Every command Claude ran on the box, from runs-box/session.log on the Mac.</div>
   </section>
 
-  <footer>Box → vast/status_json.py every 2 s over one SSH stream → vast/live_server.py → WebSocket. Logs also sync to HF results/optA-pilot/ every 5 min.</footer>
+  <footer id="foot">Box → vast/status_json.py every 2 s over one SSH stream → vast/live_server.py → WebSocket. Logs also sync to HF results/optA-pilot/ every 5 min.</footer>
 </div>
 <script>
 const $=id=>document.getElementById(id);
@@ -174,8 +177,14 @@ function render(){
     if(!s)throw 0;
     const age=Date.now()/1000-s.time;$("dot").className="dot"+(age>30?" stale":"");$("updated").textContent=`${wsOpen?"live":"polling"} · ${Math.round(age)} s ago`;
     // overview
-    const t=s.train,M=s.max_steps||1500;
-    if(t&&t.step){$("step").innerHTML=`${t.step}<small> / ${M}</small>`;$("stepBar").style.width=(t.step/M*100)+"%";
+    const t=s.train,F=s.full,dph=b?b.dph:0;
+    if(F){$("subtitle").textContent="Option A full run · LoRA r128 attention + MLP · distillation from base · batch 24 · LR 5e-5 · up to 3 epochs, early stop";
+      $("foot").textContent="Box → vast/status_json.py every 2 s over one SSH stream → vast/live_server.py → WebSocket. Logs sync to HF results/optA-full/ every 10 min, checkpoints to optA-full/ckpts/ every hour."}
+    if(t&&t.step&&F&&t.of){const ep=t.epoch||0,G=ep*t.of+t.step,T=3*t.of,left=(T-G)*t.s_per_step/3600,q=Math.round(t.of/4),nv=(Math.floor(G/q)+1)*q;
+      $("step").innerHTML=`${G.toLocaleString()}<small> / ${T.toLocaleString()}</small>`;$("stepBar").style.width=(G/T*100)+"%";
+      $("speed").innerHTML=`epoch ${ep+1} / 3 · ${t.s_per_step.toFixed(2)} s/step<br>next validation at step ${nv.toLocaleString()} (~${((nv-G)*t.s_per_step/3600).toFixed(1)} h)<br>all 3 epochs: ~${left.toFixed(0)} h · ~$${(left*dph).toFixed(0)} more (early stop may end sooner)`;
+      $("loss").textContent=t.loss.toFixed(3);$("kd").textContent=t.kd!=null?`distillation (KL) ${t.kd.toFixed(3)}`:"label + distillation, one batch (noisy)";push(hist.loss,t.loss);spark("lossSpark",hist.loss)}
+    else if(t&&t.step){const M=s.max_steps||1500;$("step").innerHTML=`${t.step}<small> / ${M}</small>`;$("stepBar").style.width=(t.step/M*100)+"%";
       $("speed").textContent=`${t.s_per_step.toFixed(2)} s/step · ~${Math.round((M-t.step)*t.s_per_step/60)} min left`;
       $("loss").textContent=t.loss.toFixed(3);$("kd").textContent=t.kd!=null?`distillation (KL) ${t.kd.toFixed(3)}`:"";push(hist.loss,t.loss);spark("lossSpark",hist.loss)}
     else $("step").innerHTML=`<small>${t?"starting":"prep / setup first"}</small>`;
@@ -204,6 +213,10 @@ function render(){
     // accuracy
     const by=Object.fromEntries((s.runs||[]).map(r=>[r.name,r]));
     $("tbody").innerHTML=SETS.map(([k,tt,d])=>`<tr><td class="set">${tt}<div class="sub">${d}</div></td><td>${done(KNOWN[k][0])}</td><td>${done(KNOWN[k][1])}</td><td>${cell(by["optA-300-"+k])}</td></tr>`).join("");
+    const PV=[[500,1,.304,null,null],[1000,1,.174,.042,.099],[1500,1,.122,.0265,.0707]],pc=v=>v==null||isNaN(v)?"–":(v*100).toFixed(1)+"%";
+    $("vbody").innerHTML=PV.map(([st,e,w,c,l])=>`<tr class="sub"><td>Pilot</td><td>${st}</td><td>–</td><td>${pc(w)}</td><td>${pc(c)}</td><td>${l??"–"}</td></tr>`).join("")+
+      ((F&&F.val)||[]).map(v=>`<tr><td><b>Full</b></td><td>${v.step.toLocaleString()}</td><td>${v.epoch+1}</td><td><b>${pc(v.wer)}</b></td><td>${pc(v.cer)}</td><td>${isNaN(v.loss)?"–":v.loss.toFixed(4)}</td></tr>`).join("")+
+      (F&&!(F.val||[]).length?`<tr><td colspan="6" class="sub">Full run: first validation at step ~4,340</td></tr>`:"");
     if(se)setTerm($("session"),se.lines||[]);
   }catch(e){$("dot").className="dot stale";$("updated").textContent="waiting for data…"}
 }

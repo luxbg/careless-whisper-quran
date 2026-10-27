@@ -1,4 +1,5 @@
 """On the box: one JSON snapshot of every eval/prep log in runs/ (read by the Mac dashboard poller)."""
+import csv
 import json
 import os
 import re
@@ -46,7 +47,11 @@ STAMP = re.compile(r"^\[\d{4}-\d\d-\d\dT[\d:]+Z\] .+")
 def clean_tail(path: Path, n=14):
     """Last n readable lines: progress bars keep only their latest redraw, onnxruntime warnings dropped."""
     lines = [l.rsplit("\r", 1)[-1].rstrip() for l in path.read_text(errors="replace")[-200_000:].split("\n")]
-    return [re.sub(r"\x1b\[[\d;]*m", "", l)[:220] for l in lines if l and "onnxruntime" not in l and "Warning" not in l][-n:]
+    lines = [re.sub(r"\x1b\[[\d;]*m", "", l)[:220] for l in lines if l and "onnxruntime" not in l and "Warning" not in l]
+    lines = [l for l in lines if not (re.search(r"(it/s|s/it)", l) and "%|" not in l)]  # torn progress-bar fragments
+    key = lambda l: (m := re.match(r"^(.*?):\s+\d+%\|", l)) and m[1]
+    lines = [l for i, l in enumerate(lines) if not (key(l) and i + 1 < len(lines) and key(lines[i + 1]) == key(l))]
+    return lines[-n:]
 
 
 FULL = (RUNS / "full-prep.log").exists()  # option A full run (vast/full_optA.sh) instead of the pilot
@@ -169,6 +174,17 @@ def prep_info(stages):
     return out
 
 
+def full_val():
+    """Validation points of the full run from Lightning's metrics.csv (one row per val check)."""
+    out = []
+    for f in sorted((RUNS.parent / "runs-full").rglob("metrics.csv")):
+        for r in csv.DictReader(f.open()):
+            if r.get("val/wer_epoch"):
+                out.append({"step": int(r["step"]), "epoch": int(r["epoch"]), "wer": float(r["val/wer_epoch"]),
+                            "cer": float(r.get("val/cer_epoch") or "nan"), "loss": float(r.get("val/loss_epoch") or "nan")})
+    return out
+
+
 def full_prep_info(joined):
     """Phases of the full run: data prep (EveryAyah, Muaalem) then up to 3 epochs."""
     order = [("ea", "EveryAyah · all reciters", "full prep: EveryAyah"), ("mua", "Muaalem · all mushafs", "full prep: Muaalem"),
@@ -200,6 +216,9 @@ def main():
             if p.stem.startswith(("offline-", "s24900-", "optA-"))]
     stages = [l for f in STAGE_LOGS if (RUNS / f).exists()
               for l in (RUNS / f).read_text(errors="replace").splitlines() if STAMP.match(l)]
+    if FULL:  # only the latest full-prep attempt onwards
+        starts = [i for i, l in enumerate(stages) if "full prep: EveryAyah" in l]
+        stages = stages[starts[-1]:] if starts else stages
     max_steps = next((int(x) for x in re.findall(r"(\d+) steps", " ".join(stages))), None)
     logs = sorted((p for p in RUNS.glob("*.log") if p.stem not in ("hf_sync", "hf_sync_full", "pilot_upload", "pilot", "setup", "gpu", "autostart")), key=lambda p: p.stat().st_mtime)
     newest = logs[-1] if logs else None
@@ -207,7 +226,7 @@ def main():
     print(json.dumps({"time": time.time(), "gpu": gpu, "runs": runs, "hf_sync": sync[0] if sync else None,
                       "markers": [p.name for p in RUNS.glob("*-DONE")],
                       "stages": stages[-8:], "max_steps": max_steps, "train": train_info(),
-                      "sys": system(), "logs": all_logs(), "prep": prep_info(stages),
+                      "sys": system(), "logs": all_logs(), "prep": prep_info(stages), "full": {"val": full_val()} if FULL else None,
                       "log_name": newest.name if newest else None, "log": (clean_tail(newest) if newest else []) + data_sizes()}, ensure_ascii=False))
 
 
