@@ -10,6 +10,8 @@ import asyncio
 import json
 import os
 import shutil
+import ssl
+import urllib.request
 from pathlib import Path
 
 from aiohttp import WSMsgType, web
@@ -20,6 +22,24 @@ OUT = WEB / "dashboard"
 INTERVAL = 2
 latest: dict[str, str] = {}  # kind -> last JSON text, sent to every new client
 clients: set[web.WebSocketResponse] = set()
+# Hosted copy on Vercel (vercel-dash/): the box pushes status itself; billing and session come only from here.
+DASH = Path.home() / ".config/quran-dash"
+try:
+    import certifi  # python.org Python on macOS ships without CA certs
+    SSL = ssl.create_default_context(cafile=certifi.where())
+except ImportError:
+    SSL = None
+
+
+def push_hosted(kind: str, payload: str):
+    try:
+        url, tok = (DASH / "url").read_text().strip(), (DASH / "push_token").read_text().strip()
+        req = urllib.request.Request(f"{url}/api/push?k={kind}", payload.encode(), {"x-push-token": tok, "Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=15, context=SSL).close()
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print("hosted push:", kind, e)
 
 
 async def publish(kind: str, payload: str):
@@ -30,6 +50,8 @@ async def publish(kind: str, payload: str):
         return
     latest[kind] = payload
     (OUT / f"{kind}.json").write_text(payload)
+    if kind != "status":
+        asyncio.get_running_loop().run_in_executor(None, push_hosted, kind, payload)
     msg = json.dumps({"kind": kind, "data": json.loads(payload)}, ensure_ascii=False)
     for ws in list(clients):
         try:

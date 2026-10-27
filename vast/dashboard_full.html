@@ -160,6 +160,7 @@ function cell(r){if(!r)return'<span class="cer">after training</span>';if(r.stat
   if(r.state==="error")return'<span class="bad">error</span>';return `<span class="pill">running</span><div class="cer" style="margin-top:6px">${r.n}/${r.total??"?"} · CER so far ${r.cer!=null?pct(r.cer):"–"}</div>`}
 const D={status:null,billing:null,session:null};let ws=null,wsOpen=false;
 function connect(){
+  if(location.hostname.endsWith(".vercel.app"))return; // hosted copy: polls status pushed by the box
   try{ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws")}catch(e){return}
   ws.onopen=()=>{wsOpen=true};
   ws.onmessage=e=>{const m=JSON.parse(e.data);D[m.kind]=m.data;if(m.kind==="status")push(hist.cpu,m.data.sys?.cpu_pct),push(hist.gpu,+(m.data.sys?.gpu||[])[1]);render()};
@@ -220,7 +221,7 @@ function render(){
     if(se)setTerm($("session"),se.lines||[]);
   }catch(e){$("dot").className="dot stale";$("updated").textContent="waiting for data…"}
 }
-connect();poll();setInterval(poll,10000);setInterval(()=>{if(D.status){const a=Date.now()/1000-D.status.time;$("updated").textContent=`${wsOpen?"live":"polling"} · ${Math.round(a)} s ago`;$("dot").className="dot"+(a>30?" stale":"")}},1000);
+connect();poll();setInterval(poll,3000);setInterval(()=>{if(D.status){const a=Date.now()/1000-D.status.time;$("updated").textContent=`${wsOpen?"live":"polling"} · ${Math.round(a)} s ago`;$("dot").className="dot"+(a>30?" stale":"")}},1000);
 </script>
 </body>
 </html>

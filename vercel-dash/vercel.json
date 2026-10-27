@@ -1,0 +1,7 @@
+{
+  "rewrites": [
+    { "source": "/status.json", "destination": "/api/get?k=status" },
+    { "source": "/billing.json", "destination": "/api/get?k=billing" },
+    { "source": "/session.json", "destination": "/api/get?k=session" }
+  ]
+}
