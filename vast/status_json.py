@@ -68,8 +68,14 @@ def train_info():
 def data_sizes():
     """Bytes on disk per data dir + the HF download cache: shows progress while a download prints nothing."""
     root = RUNS.parent
-    dirs = [d for d in (root / "prepared", root / "prepared-muaalem", root / "prepared" / ".cache") if d.exists()]
-    out = subprocess.run(["du", "-sh", *map(str, dirs)], capture_output=True, text=True).stdout.split("\n") if dirs else []
+    # du over ~100 GB of small files takes ~10 s: run it in the background at most every 2 min, show the last result
+    cache = Path("/tmp/status_du")
+    dirs = [d for d in (root / "prepared", root / "prepared-muaalem", root / "prepared-muaalem-full") if d.exists()]
+    if dirs and (not cache.exists() or time.time() - cache.stat().st_mtime > 120):
+        cache.touch()
+        subprocess.Popen(f"du -sh {' '.join(map(str, dirs))} > /tmp/status_du.new && mv /tmp/status_du.new {cache}",
+                         shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    out = cache.read_text().split("\n") if cache.exists() else []
     lines = [f"[disk] {l.split()[0]}  {Path(l.split()[1]).relative_to(root)}" for l in out if l.strip()]
     # network receive since boot + rate since the previous snapshot (downloads are billed per GB)
     rx = sum(int(l.split()[1]) for l in Path("/proc/net/dev").read_text().splitlines()[2:] if not l.strip().startswith("lo:"))
@@ -137,8 +143,7 @@ def prep_info(stages):
             tail = (RUNS / "setup.log").read_text(errors="replace").strip().splitlines()[-1:]
             item["detail"] = tail[0][:100] if tail else ""
         if key == "ea" and state == "running":
-            gb = sum(f.stat().st_size for f in (root / "prepared").rglob("*") if f.is_file()) / 1e9 if (root / "prepared").exists() else 0
-            item.update(progress=min(gb / 7.5, 0.99), detail=f"{gb:.1f} of ~7.5 GB")
+            item["detail"] = "downloading"
         if key in ("unseen", "seen") and (RUNS / f"prep-{key}.log").exists():
             m = re.findall(r"\[(\d+)/(\d+)\]", (RUNS / f"prep-{key}.log").read_text(errors="replace")[-20_000:])
             if m:
