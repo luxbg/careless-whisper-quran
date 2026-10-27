@@ -98,6 +98,8 @@ footer{margin-top:24px;color:var(--muted);font-size:12px}
       <div class="card"><div class="k">Loss · distillation</div><div class="v" id="loss">–</div><div class="sub" id="kd"></div><svg class="spark" id="lossSpark" viewBox="0 0 100 40" preserveAspectRatio="none"><polyline/></svg></div>
       <div class="card"><div class="k">GPU</div><div class="v" id="gpuU">–</div><div class="meter"><i id="gpuBar" style="width:0"></i></div><div class="sub" id="gpuM" style="margin-top:6px"></div></div>
       <div class="card"><div class="k">Box time · cost</div><div class="v" id="cost">–</div><div class="sub" id="rate"></div><div class="sub" id="credit"></div></div>
+      <div class="card"><div class="k">Streaming accuracy · 300 ms</div><div class="v" id="acc1">–</div><div class="sub" id="acc2"></div></div>
+      <div class="card"><div class="k">Validation (training)</div><div class="v" id="val1">–</div><div class="sub" id="val2"></div></div>
     </div>
     <h2>Where we are</h2><div class="steps" id="steps"></div>
     <h2>Stage log</h2><div class="card stage" id="stages"><span class="sub">waiting…</span></div>
@@ -128,6 +130,9 @@ footer{margin-top:24px;color:var(--muted);font-size:12px}
       <thead><tr><th>Eval set · 300 ms streaming</th><th>Base model<br>offline (target)</th><th>Step 24,900<br>(app now)</th><th>Pilot</th></tr></thead>
       <tbody id="tbody"></tbody></table></div>
     <div class="sub" style="margin-top:6px">WER, diacritics kept. Wrong words per mushaf page ≈ WER × 128. Pilot = 1,500 steps (3% of the full run).</div>
+    <h2>Checkpoint evals <span class="pill">vast/eval_ckpt.sh · baseline sets · WER with reciter restarts forgiven</span></h2>
+    <div class="tablewrap"><table><thead><tr><th>Model</th><th>Mode</th><th>Unseen reciters</th><th>EveryAyah test</th><th>Errors (letter / tashkeel / spacing)</th></tr></thead><tbody id="ebody"></tbody></table></div>
+    <div class="sub" style="margin-top:6px">Unseen = Amer + Al-Akhdar (baseline's 577 clips or a sample), never trained on. Streaming = real 300 ms chunks (what the app gets); whole clip = training's block mask on the full clip (what validation measures). Base and step 24,900 rows: full baseline sets.</div>
     <h2>Validation during training <span class="pill">teacher-forced, EveryAyah + Muaalem val · not the same scale as streaming above</span></h2>
     <div class="tablewrap"><table><thead><tr><th>Run</th><th>Step</th><th>Epoch</th><th>WER</th><th>CER</th><th>Loss</th></tr></thead><tbody id="vbody"></tbody></table></div>
     <div class="sub" style="margin-top:6px">Full run validates every quarter epoch (~4,340 steps) on the whole val set; early stop keeps the best two.</div>
@@ -234,6 +239,19 @@ function render(){
     // accuracy
     const by=Object.fromEntries((s.runs||[]).map(r=>[r.name,r]));
     $("tbody").innerHTML=SETS.map(([k,tt,d])=>`<tr><td class="set">${tt}<div class="sub">${d}</div></td><td>${done(KNOWN[k][0])}</td><td>${done(KNOWN[k][1])}</td><td>${cell(by["optA-300-"+k])}</td></tr>`).join("");
+    const EV=s.evals||[],ek=[...new Set(EV.map(e=>e.eval+"|"+e.mode))],ML={stream300:"Streaming 300 ms",offline:"Whole clip"};
+    const ecell=e=>e?`<b>${pct(e.wer)}</b><div class="sub">CER ${pct(e.cer)} · ${e.clips} clips${e.wer_raw!=null&&e.wer_raw!==e.wer?` · raw ${pct(e.wer_raw)}`:""}${e.lag!=null?` · lag ${e.lag.toFixed(2)} s`:""}</div>`:'<span class="sub">running…</span>';
+    const eerr=es=>es.map(e=>e&&e.errors?`${e.errors.letter||0} / ${e.errors.tashkeel||0} / ${e.errors.spacing||0}`:"").filter(Boolean).join(" · ")||"–";
+    $("ebody").innerHTML=`<tr class="sub"><td>Base model</td><td>Whole clip</td><td>0.47%</td><td>0.81%</td><td>–</td></tr><tr class="sub"><td>Step 24,900 (old app)</td><td>Streaming 300 ms</td><td>3.31%</td><td>4.62%</td><td>–</td></tr>`+
+      ek.map(k=>{const[n,m]=k.split("|"),f=d=>EV.find(e=>e.eval===n&&e.mode===m&&e.set===d),u=f("unseen"),a=f("everyayah");
+        return `<tr><td><b>${esc(n.replace(/^step(\d+)$/,(_,x)=>"Step "+(+x).toLocaleString()))}</b></td><td>${ML[m]||esc(m)}</td><td>${ecell(u)}</td><td>${ecell(a)}</td><td class="sub">${eerr([u,a])}</td></tr>`}).join("");
+    // overview: latest streaming eval and latest validation
+    const st=EV.filter(e=>e.mode==="stream300"),le=st.length?st[st.length-1].eval:null,su=st.find(e=>e.eval===le&&e.set==="unseen"),sa=st.find(e=>e.eval===le&&e.set==="everyayah");
+    $("acc1").innerHTML=su?`${pct(su.wer)}<small> WER unseen</small>`:"–";
+    $("acc2").innerHTML=le?`${esc(le.replace(/^step(\d+)$/,(_,x)=>"step "+(+x).toLocaleString()))} · EveryAyah ${sa?pct(sa.wer):"running…"}<br>old app 3.31% / 4.62% · base 0.47% / 0.81%`:"no checkpoint eval yet";
+    const vl=((F&&F.val)||[]).slice(-1)[0];
+    $("val1").innerHTML=vl?`${pct(vl.wer)}<small> WER</small>`:"–";
+    $("val2").innerHTML=vl?`step ${vl.step.toLocaleString()} · CER ${pct(vl.cer)} · loss ${vl.loss.toFixed(4)}<br>whole val set, every quarter epoch`:"first at step ~4,340";
     const PV=[[500,1,.304,null,null],[1000,1,.174,.042,.099],[1500,1,.122,.0265,.0707]],pc=v=>v==null||isNaN(v)?"–":(v*100).toFixed(1)+"%";
     $("vbody").innerHTML=PV.map(([st,e,w,c,l])=>`<tr class="sub"><td>Pilot</td><td>${st}</td><td>–</td><td>${pc(w)}</td><td>${pc(c)}</td><td>${l??"–"}</td></tr>`).join("")+
       ((F&&F.val)||[]).map(v=>`<tr><td><b>Full</b></td><td>${v.step.toLocaleString()}</td><td>${v.epoch+1}</td><td><b>${pc(v.wer)}</b></td><td>${pc(v.cer)}</td><td>${isNaN(v.loss)?"–":v.loss.toFixed(4)}</td></tr>`).join("")+

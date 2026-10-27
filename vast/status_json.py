@@ -165,6 +165,24 @@ def system():
             "gpu": gpu, "procs": [p.strip()[:200] for p in procs]}
 
 
+def ckpt_evals():
+    """vast/eval_ckpt.sh results: one row per runs/eval-<name>/<mode>-<set>.json (WER with reciter restarts forgiven)."""
+    rows = []
+    for f in sorted(RUNS.glob("eval-*/*.json")):
+        try:
+            d = json.loads(f.read_text())
+        except (ValueError, OSError):
+            continue
+        mode, _, dset = f.stem.partition("-")
+        r = next(iter(d.get("results", {}).values()), {})
+        sc = r.get("scoring", {})
+        rc, raw = sc.get("restart_confirmed") or sc.get("raw") or {}, sc.get("raw", {})
+        rows.append({"eval": f.parent.name[5:], "mode": mode, "set": dset, "clips": d.get("clips"),
+                     "wer": rc.get("wer"), "cer": rc.get("cer"), "wer_raw": raw.get("wer"),
+                     "errors": sc.get("word_errors"), "lag": (r.get("stable_lag_s") or {}).get("mean")})
+    return rows
+
+
 def all_logs(n=80):
     noise = {"gpu.log", "hf_sync.log", "hf_sync_full.log"}  # raw feeds: the System tab shows them better
     files = [*RUNS.glob("*.log"), *RUNS.glob("eval-*/*.log")]  # eval_ckpt.sh writes runs/eval-<name>/*.log
@@ -265,7 +283,7 @@ def main():
     print(json.dumps({"time": time.time(), "gpu": gpu, "runs": runs, "hf_sync": sync[0] if sync else None,
                       "markers": [p.name for p in RUNS.glob("*-DONE")],
                       "stages": stages[-8:], "max_steps": max_steps, "train": train_info(),
-                      "sys": system(), "logs": all_logs(), "prep": prep_info(stages), "full": {"val": full_val()} if FULL else None,
+                      "sys": system(), "logs": all_logs(), "prep": prep_info(stages), "full": {"val": full_val()} if FULL else None, "evals": ckpt_evals(),
                       "log_name": newest.name if newest else None, "log": (clean_tail(newest) if newest else []) + data_sizes()}, ensure_ascii=False))
 
 
