@@ -4,14 +4,14 @@
 #   unseen = the baseline's 577 Amer + Al-Akhdar segments (runs/eval-base-sets/unseen577.tsv), EveryAyah test first 300.
 # Two chains in parallel, niced: real 300 ms streaming, and whole-clip with the block mask (what training validation
 # measures). Both together take ~7 GB VRAM; check headroom first (training ~22 GB with SDPA).
-# Usage: vast/eval_ckpt.sh <ckpt> <name>     (tmux "evalck"; out runs/eval-<name>/)
+# Usage: [NU=150 NE=100] vast/eval_ckpt.sh <ckpt> <name>   (NU/NE = random sample sizes, 0 = all 577 / 300)     (tmux "evalck"; out runs/eval-<name>/)
 set -euo pipefail
 source "$(dirname "$0")/config.sh"
 cd "$ROOT"
 CK=$1 NAME=$2 O=runs/eval-$2
 if [ -z "${TMUX:-}" ]; then
   mkdir -p "$O"; ln -f "$CK" "$O/ckpt.ckpt"  # hard link: top-k rotation can't delete it mid-eval
-  tmux new-session -d -s evalck "nice -n 10 bash $0 $O/ckpt.ckpt $NAME 2>&1 | tee -a $O/run.log" 2>/dev/null || echo "already running"
+  tmux new-session -d -s evalck "NU=${NU:-150} NE=${NE:-100} nice -n 10 bash $0 $O/ckpt.ckpt $NAME 2>&1 | tee -a $O/run.log" 2>/dev/null || echo "already running"
   echo "eval in tmux 'evalck'; log $O/run.log"; exit 0
 fi
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
@@ -20,11 +20,11 @@ E="$PY -m quran.eval_streaming --base $BASE_PT --lora $CK --device cuda --progre
 S=(--chunk-ms 300 --look-back 8 --max-tokens 8)
 G=(--group-by moshaf_id style reciter)
 log "evals start"
-{ $E "${S[@]}" --limit 0 --tsv $U "${G[@]}" --out $O/stream300-unseen.json > $O/stream300-unseen.log 2>&1
-  $E "${S[@]}" --limit 300 --tsv "$PREPARED_DIR/test.tsv" --group-by reciter --out $O/stream300-everyayah.json > $O/stream300-everyayah.log 2>&1; } &
+{ $E "${S[@]}" --limit ${NU:-150} --tsv $U "${G[@]}" --out $O/stream300-unseen.json > $O/stream300-unseen.log 2>&1
+  $E "${S[@]}" --limit ${NE:-100} --tsv "$PREPARED_DIR/test.tsv" --group-by reciter --out $O/stream300-everyayah.json > $O/stream300-everyayah.log 2>&1; } &
 P1=$!
-{ $E --offline --limit 0 --tsv $U "${G[@]}" --out $O/offline-unseen.json > $O/offline-unseen.log 2>&1
-  $E --offline --limit 300 --tsv "$PREPARED_DIR/test.tsv" --group-by reciter --out $O/offline-everyayah.json > $O/offline-everyayah.log 2>&1; } &
+{ $E --offline --limit ${NU:-150} --tsv $U "${G[@]}" --out $O/offline-unseen.json > $O/offline-unseen.log 2>&1
+  $E --offline --limit ${NE:-100} --tsv "$PREPARED_DIR/test.tsv" --group-by reciter --out $O/offline-everyayah.json > $O/offline-everyayah.log 2>&1; } &
 P2=$!
 FAIL=0; for p in $P1 $P2; do wait $p || FAIL=1; done
 rm -f "$CK"; log "evals done (fail=$FAIL)"; touch $O/DONE
