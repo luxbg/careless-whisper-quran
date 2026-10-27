@@ -17,20 +17,46 @@ import time
 
 
 class StepLog(Callback):
-    """Plain log lines (progress bars redraw in place and are hard to tail): every N steps and after each validation."""
-    def __init__(self, every=50):
-        self.every, self.t = every, None
+    """Plain log lines (progress bars redraw in place and are hard to tail): every N steps and after each validation.
+    The last `probe` steps of each window are timed with a CUDA sync: data wait (batch end -> next batch start, i.e.
+    the dataloader) vs compute (batch start -> synced batch end)."""
+    def __init__(self, every=50, probe=10):
+        self.every, self.probe, self.t = every, probe, None
+        self.end = None
+        self.wait = self.comp = 0.0
+        self.n = 0
+
+    def _probing(self, g):
+        return g % self.every >= self.every - self.probe or g % self.every == 0
+
+    def on_train_batch_start(self, trainer, *args):
+        now = time.perf_counter()
+        if self.end is not None:
+            self.wait += now - self.end
+            self.n += 1
+        self.end, self.start = None, now
 
     def on_train_batch_end(self, trainer, *args):
         g = trainer.global_step
+        if self._probing(g) and torch.cuda.is_available():
+            torch.cuda.synchronize()
+            now = time.perf_counter()
+            self.comp += now - self.start
+            self.end = now  # only probed steps open a wait interval
         if g % self.every or not trainer.is_global_zero:
             return
         now, m = time.time(), trainer.callback_metrics
         rate = f"{(now - self.t) / self.every:.2f} s/step" if self.t else "-"
         self.t = now
+        probe = ""
+        if self.n:
+            w, c = self.wait / self.n, self.comp / max(self.n, 1)
+            probe = f" | data wait {w:.3f} s ({100 * w / (w + c):.1f}%), compute {c:.3f} s"
+        self.wait = self.comp = 0.0
+        self.n = 0
         f = lambda k: f"{m[k].item():.4g}" if k in m else "-"
         print(f"\n[{time.strftime('%FT%TZ', time.gmtime())}] step {g}/{trainer.estimated_stepping_batches} epoch {trainer.current_epoch} "
-              f"loss {f('train/loss')} kd {f('train/kd')} lr {f('train/lr')} {rate}", flush=True)
+              f"loss {f('train/loss')} kd {f('train/kd')} lr {f('train/lr')} {rate}{probe}", flush=True)
 
     def on_validation_end(self, trainer, *args):
         if trainer.sanity_checking or not trainer.is_global_zero:
