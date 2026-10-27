@@ -49,8 +49,12 @@ def clean_tail(path: Path, n=14):
     return [re.sub(r"\x1b\[[\d;]*m", "", l)[:220] for l in lines if l and "onnxruntime" not in l and "Warning" not in l][-n:]
 
 
+FULL = (RUNS / "full-prep.log").exists()  # option A full run (vast/full_optA.sh) instead of the pilot
+STAGE_LOGS = ("full-prep.log", "full-train.log") if FULL else ("pilot.log", "autostart.log", "old/autostart.log")
+
+
 def train_info():
-    log = RUNS / "train.log"
+    log = RUNS / ("train-full.log" if FULL else "train.log")
     if not log.exists():
         return None
     text = log.read_text(errors="replace")[-50_000:]
@@ -62,7 +66,8 @@ def train_info():
     rate = float(m["rate"])
     s_per_step = rate if m["unit"] == "s/it" else 1 / rate
     kd = re.findall(r"train/kd=([\d.]+)", text)
-    return {"step": int(m[1]), "s_per_step": s_per_step, "loss": float(m["loss"]), "kd": float(kd[-1]) if kd else None}
+    ep = re.findall(r"Epoch (\d+):", text)
+    return {"step": int(m[1]), "of": int(m[2]), "epoch": int(ep[-1]) if ep else None, "s_per_step": s_per_step, "loss": float(m["loss"]), "kd": float(kd[-1]) if kd else None}
 
 
 def data_sizes():
@@ -128,6 +133,8 @@ def prep_info(stages):
     """Where the pilot is: one entry per phase with done / running / pending and a 0-1 progress where known."""
     root = RUNS.parent
     joined = "\n".join(stages)
+    if FULL:
+        return full_prep_info(joined)
     order = [("setup", "Box setup", None), ("ea", "EveryAyah data", "prep: EveryAyah"),
              ("unseen", "Muaalem · unseen reciters", "prep: Muaalem unseen"),
              ("seen", "Muaalem · training sample", "prep: Muaalem seen"),
@@ -162,15 +169,39 @@ def prep_info(stages):
     return out
 
 
+def full_prep_info(joined):
+    """Phases of the full run: data prep (EveryAyah, Muaalem) then up to 3 epochs."""
+    order = [("ea", "EveryAyah · all reciters", "full prep: EveryAyah"), ("mua", "Muaalem · all mushafs", "full prep: Muaalem"),
+             ("train", "Full training (3 epochs max)", "full train:"), ("done", "Done", "full train finished")]
+    started = [i for i, (_, _, mark) in enumerate(order) if mark in joined]
+    cur = started[-1] if started else 0
+    out = []
+    for i, (key, label, _) in enumerate(order):
+        state = "done" if i < cur or key == "done" and cur == i else "running" if i == cur else "pending"
+        item = {"key": key, "label": label, "state": state, "progress": 1.0 if state == "done" else None, "detail": ""}
+        if key == "mua" and (RUNS / "full-prep.log").exists():
+            m = re.findall(r"\[(\d+)/(\d+)\]", (RUNS / "full-prep.log").read_text(errors="replace")[-20_000:])
+            if m:
+                a, n = map(int, m[-1])
+                item.update(detail=f"{a} / {n} files", progress=1.0 if state == "done" else a / n)
+        if key == "train" and state == "running":
+            t = train_info() or {}
+            if t.get("step"):
+                ep = t.get("epoch") or 0
+                item.update(progress=(ep + t["step"] / t["of"]) / 3, detail=f"epoch {ep + 1} / 3 · step {t['step']} / {t['of']}")
+        out.append(item)
+    return out
+
+
 def main():
     gpu = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,power.draw",
                           "--format=csv,noheader,nounits"], capture_output=True, text=True).stdout.strip().split(", ")
     runs = [run_info(p) for p in sorted(RUNS.glob("*.log"))
             if p.stem.startswith(("offline-", "s24900-", "optA-"))]
-    stages = [l for f in ("pilot.log", "autostart.log", "old/autostart.log") if (RUNS / f).exists()
+    stages = [l for f in STAGE_LOGS if (RUNS / f).exists()
               for l in (RUNS / f).read_text(errors="replace").splitlines() if STAMP.match(l)]
     max_steps = next((int(x) for x in re.findall(r"(\d+) steps", " ".join(stages))), None)
-    logs = sorted((p for p in RUNS.glob("*.log") if p.stem not in ("hf_sync", "pilot", "setup", "gpu", "autostart")), key=lambda p: p.stat().st_mtime)
+    logs = sorted((p for p in RUNS.glob("*.log") if p.stem not in ("hf_sync", "hf_sync_full", "pilot_upload", "pilot", "setup", "gpu", "autostart")), key=lambda p: p.stat().st_mtime)
     newest = logs[-1] if logs else None
     sync = (RUNS / "hf_sync.log").read_text().strip().splitlines()[-1:] if (RUNS / "hf_sync.log").exists() else []
     print(json.dumps({"time": time.time(), "gpu": gpu, "runs": runs, "hf_sync": sync[0] if sync else None,
