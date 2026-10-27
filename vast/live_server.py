@@ -100,6 +100,7 @@ async def start_background(app):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--host", default="127.0.0.1", help="0.0.0.0 = reachable from the LAN (phone on the same Wi-Fi)")
     ap.add_argument("--page", default=os.environ.get("DASH", "dashboard_full.html"))
     args = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
@@ -110,7 +111,7 @@ def main():
     app.router.add_get("/dashboard/", lambda r: web.FileResponse(OUT / "index.html", headers={"Cache-Control": "no-store"}))
     app.router.add_static("/", WEB, show_index=True)
     app.on_startup.append(start_background)
-    web.run_app(app, host="127.0.0.1", port=args.port, print=lambda *_: print(f"live dashboard http://127.0.0.1:{args.port}/dashboard/"))
+    web.run_app(app, host=args.host, port=args.port, print=lambda *_: print(f"live dashboard http://{args.host}:{args.port}/dashboard/"))
 
 
 if __name__ == "__main__":
