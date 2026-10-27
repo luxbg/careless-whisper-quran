@@ -106,8 +106,9 @@ footer{margin-top:24px;color:var(--muted);font-size:12px}
 
   <section class="pane" id="logs">
     <div class="loglist" id="loglist"></div>
+    <div class="sub" id="logdesc" style="margin:2px 0 8px"></div>
     <div class="term" id="term"></div>
-    <div class="sub" style="margin-top:6px">Last 80 lines of each log in runs/ on the box, refreshed every 10 s. Progress bars show only their latest state.</div>
+    <div class="sub" style="margin-top:6px">Last 80 lines of each log in runs/ on the box, refreshed every few seconds. Progress bars show only their latest state.</div>
   </section>
 
   <section class="pane" id="sys">
@@ -150,6 +151,24 @@ function spark(id,arr,max){const n=arr.length;if(n<2)return;const m=max??(Math.m
 function push(a,v){if(v==null||isNaN(v))return;a.push(v);if(a.length>180)a.shift()}
 function setTerm(el,lines){const atEnd=el.scrollTop+el.clientHeight>=el.scrollHeight-30;el.innerHTML=lines.map(fmt).join("\n");if(atEnd)el.scrollTop=el.scrollHeight}
 let curLog=null;
+// fixed chip order (the server lists logs newest first, which made the chips jump) and a one-line brief per log
+const LOG_ORDER=["train-full.log","full-train.log"];
+const logRank=n=>{const i=LOG_ORDER.indexOf(n);return i>=0?`0${i}`:n.startsWith("eval-")?`1${n}`:`2${n}`};
+const LOG_DESC=[
+  [/^train-full\.log$/,"Training output of the full run: progress bar, a step line every 50 steps (loss, distillation, LR, s/step, data wait) and each validation result."],
+  [/^full-train\.log$/,"Stage log of vast/full_optA.sh: the same training output plus restarts, retries and code swaps."],
+  [/^full-prep\.log$/,"Data preparation for the full run: EveryAyah download and Muaalem alignment. Finished."],
+  [/^eval-[^/]+\/stream300-unseen\.log$/,"Checkpoint eval, real 300 ms streaming, on unseen reciters (Amer, Al-Akhdar). Progress every 50 clips, WER/CER at the end."],
+  [/^eval-[^/]+\/stream300-everyayah\.log$/,"Checkpoint eval, real 300 ms streaming, on the EveryAyah test set."],
+  [/^eval-[^/]+\/offline-unseen\.log$/,"Checkpoint eval, whole clip with the training block mask (what training validation measures), unseen reciters."],
+  [/^eval-[^/]+\/offline-everyayah\.log$/,"Checkpoint eval, whole clip with the training block mask, EveryAyah test set."],
+  [/^eval-[^/]+\/run\.log$/,"Start and finish times of this checkpoint eval."],
+  [/^eval-[^/]+\//,"Checkpoint eval log (an earlier eval, stopped)."],
+  [/^publish_muaalem\.log$/,"Upload of the public Muaalem aligned dataset to Hugging Face. Finished."],
+  [/^cache_gc\.log$/,"Deletes processed Muaalem parquet shards from the HF cache during prep, to keep the disk free."],
+  [/^hfsync|^ckpt/,"Uploads to the private HF model repo (logs every 10 min, best checkpoints on change)."],
+];
+const logDesc=n=>(LOG_DESC.find(([r])=>r.test(n))||[0,"Log file in runs/ on the box."])[1];
 document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tab,.pane").forEach(x=>x.classList.remove("on"));b.classList.add("on");$(b.dataset.p).classList.add("on");try{localStorage.setItem("tab",b.dataset.p)}catch(e){}});
 try{const t=localStorage.getItem("tab");if(t)document.querySelector(`.tab[data-p=${t}]`)?.click()}catch(e){}
 const SETS=[["unseen","Unseen reciters","Amer + Al-Akhdar"],["everyayah","EveryAyah test","300 clips"]];
@@ -198,7 +217,8 @@ function render(){
       return `<div class="stp ${p.state}"><span class="ic">${p.state==="done"?"✓":""}</span><span class="nm">${p.label}</span><div class="bar${ind?" ind":""}"><i style="width:${((p.progress??0)*100).toFixed(1)}%"></i></div><span class="dt">${esc(p.detail||(p.state==="pending"?"waiting":p.state==="done"?"done":"running"))}${p.progress!=null&&p.state==="running"?` · ${Math.round(p.progress*100)}%`:""}</span></div>`}).join("");
     $("newestName").textContent=s.log_name||"";setTerm($("newest"),s.log||[]);
     // logs
-    const names=Object.keys(s.logs||{});if(!curLog||!names.includes(curLog))curLog=names[0];
+    const names=Object.keys(s.logs||{}).sort((a,b)=>logRank(a).localeCompare(logRank(b)));if(!curLog||!names.includes(curLog))curLog=names[0];
+    $("logdesc").textContent=curLog?logDesc(curLog):"";
     $("loglist").innerHTML=names.map(n=>`<button class="lbtn${n===curLog?" on":""}" data-n="${n}">${n}</button>`).join("");
     $("loglist").querySelectorAll(".lbtn").forEach(x=>x.onclick=()=>{curLog=x.dataset.n;tick()});
     setTerm($("term"),(s.logs||{})[curLog]||["(empty)"]);
