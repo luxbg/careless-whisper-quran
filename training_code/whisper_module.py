@@ -416,14 +416,15 @@ class LoRAStreamedWhisper(WhisperCustomModel):
             frame_labels = self._calc_labels(labels, endpoints, i)
             slice_loss = self.loss_fn(out.view(-1, out.size(-1)), frame_labels.view(-1)) / len(sample_points)
             if teacher is not None:
-                # only tokens whose audio the student has heard; the forced eot has no teacher counterpart
-                heard = (frame_labels == labels) & (frame_labels != -100)
-                if heard.any():
-                    T = self.cfg.distill_temp
-                    kd = F.kl_div(F.log_softmax(out[heard].float() / T, -1), teacher[heard],
-                                  log_target=True, reduction="batchmean") * T * T
-                    slice_loss = slice_loss + self.cfg.distill_weight * kd / len(sample_points)
-                    kd_total = kd_total + kd.detach() / len(sample_points)
+                # only tokens whose audio the student has heard; the forced eot has no teacher counterpart.
+                # Masked mean instead of out[heard] / heard.any(): those sync GPU->CPU 3x per slice and
+                # left the GPU idle while the CPU caught up (~30% util dips). Same value as batchmean on out[heard].
+                heard = ((frame_labels == labels) & (frame_labels != -100)).float()
+                T = self.cfg.distill_temp
+                kl_tok = F.kl_div(F.log_softmax(out.float() / T, -1), teacher, log_target=True, reduction="none").sum(-1)
+                kd = (kl_tok * heard).sum() / heard.sum().clamp(min=1) * T * T
+                slice_loss = slice_loss + self.cfg.distill_weight * kd / len(sample_points)
+                kd_total = kd_total + kd.detach() / len(sample_points)
             if train:
                 self.manual_backward(slice_loss)
             loss = loss + slice_loss.detach()
