@@ -40,7 +40,7 @@ def run_info(path: Path):
     return info
 
 
-TRAIN = re.compile(r"(\d+)/(\d+) \[[^\]]*?(?P<rate>[\d.]+)(?P<unit>s/it|it/s)[^\]]*?train/loss=(?P<loss>[\d.]+)")
+TRAIN = re.compile(r"(\d+)/(\d+|\?) \[[^\]]*?(?P<rate>[\d.]+)(?P<unit>s/it|it/s)[^\]]*?train/loss=(?P<loss>[\d.]+)")
 STAMP = re.compile(r"^\[\d{4}-\d\d-\d\dT[\d:]+Z\] .+")
 
 
@@ -72,7 +72,21 @@ def train_info():
     s_per_step = rate if m["unit"] == "s/it" else 1 / rate
     kd = re.findall(r"train/kd=([\d.]+)", text)
     ep = re.findall(r"Epoch (\d+):", text)
-    return {"step": int(m[1]), "of": int(m[2]), "epoch": int(ep[-1]) if ep else None, "s_per_step": s_per_step, "loss": float(m["loss"]), "kd": float(kd[-1]) if kd else None}
+    of = int(m[2]) if m[2] != "?" else None
+    if of is None and FULL:  # resumed mid-epoch: Lightning counts the global step against an unknown length
+        full = log.read_text(errors="replace")
+        of = int(re.findall(r"\d+/(\d+) \[", full)[-1])  # epoch length from the first run's bar
+        since = full[full.rindex("Sanity Checking"):]  # this attempt only
+        bars = re.findall(r"\| *(\d+)/\? \[(\d+):(\d+)(?::(\d+))?<", since)
+        bars = [x for x in bars if int(x[0])]  # the bar starts at 0, then jumps to the checkpoint step
+        g = int(m[1])
+        if len(bars) > 1:  # Lightning's rate counts the skipped steps; use elapsed time over steps actually run
+            (s0, *_), (s1, x, y, z) = bars[0], bars[-1]
+            secs = int(x) * 3600 + int(y) * 60 + int(z) if z else int(x) * 60 + int(y)
+            s_per_step = secs / max(int(s1) - int(s0), 1)
+        return {"step": g % of, "of": of, "epoch": g // of, "s_per_step": s_per_step, "loss": float(m["loss"]),
+                "kd": float(kd[-1]) if kd else None}
+    return {"step": int(m[1]), "of": of, "epoch": int(ep[-1]) if ep else None, "s_per_step": s_per_step, "loss": float(m["loss"]), "kd": float(kd[-1]) if kd else None}
 
 
 def data_sizes():
