@@ -114,7 +114,8 @@ def system():
 
 
 def all_logs(n=80):
-    return {p.name: clean_tail(p, n) for p in sorted(RUNS.glob("*.log"), key=lambda p: -p.stat().st_mtime)}
+    noise = {"gpu.log", "hf_sync.log", "hf_sync_full.log"}  # raw feeds: the System tab shows them better
+    return {p.name: clean_tail(p, n) for p in sorted(RUNS.glob("*.log"), key=lambda p: -p.stat().st_mtime) if p.name not in noise}
 
 
 def prep_info(stages):
@@ -161,7 +162,7 @@ def main():
                           "--format=csv,noheader,nounits"], capture_output=True, text=True).stdout.strip().split(", ")
     runs = [run_info(p) for p in sorted(RUNS.glob("*.log"))
             if p.stem.startswith(("offline-", "s24900-", "optA-"))]
-    stages = [l for f in ("pilot.log", "autostart.log") if (RUNS / f).exists()
+    stages = [l for f in ("pilot.log", "autostart.log", "old/autostart.log") if (RUNS / f).exists()
               for l in (RUNS / f).read_text(errors="replace").splitlines() if STAMP.match(l)]
     max_steps = next((int(x) for x in re.findall(r"(\d+) steps", " ".join(stages))), None)
     logs = sorted((p for p in RUNS.glob("*.log") if p.stem not in ("hf_sync", "pilot", "setup", "gpu", "autostart")), key=lambda p: p.stat().st_mtime)
