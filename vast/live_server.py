@@ -23,6 +23,11 @@ clients: set[web.WebSocketResponse] = set()
 
 
 async def publish(kind: str, payload: str):
+    try:
+        json.loads(payload)
+    except ValueError:  # a line cut short by an ssh hiccup: skip it, never store it
+        print(f"{kind}: dropped malformed payload ({len(payload)} bytes)")
+        return
     latest[kind] = payload
     (OUT / f"{kind}.json").write_text(payload)
     msg = json.dumps({"kind": kind, "data": json.loads(payload)}, ensure_ascii=False)
