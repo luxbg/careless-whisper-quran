@@ -83,8 +83,16 @@ def train_info():
         bars = [x for x in bars if int(x[0])]  # the bar starts at 0, then jumps to the checkpoint step
         g = int(m[1])
         # StepLog lines (train.py) carry the real wall time per step; average the last 4 windows (batch lengths vary)
-        rates = re.findall(r"\] step \d+/\d+ epoch \d+ loss \S+ kd \S+ lr \S+ (-|[\d.]+(?= s/step))", full)
-        rates = [float(r) for r in rates[len(rates) - rates[::-1].index("-"):] ][-4:] if "-" in rates else []  # since the restart
+        # average over the StepLog windows since the restart and since the last checkpoint eval finished (evals share
+        # the GPU and slow training ~2x, so windows during one would skew it)
+        lines = re.findall(r"\[(\S+)Z\] step \d+/\d+ epoch \d+ loss \S+ kd \S+ lr \S+ (-|[\d.]+(?= s/step))", full)
+        cut = max([t for l in RUNS.glob("eval-*/run.log") for t in re.findall(r"\[(\S+)Z\] evals done", l.read_text())] or [""])
+        if any(not (l.parent / "DONE").exists() for l in RUNS.glob("eval-*/run.log")):
+            cut = "9999"  # an eval is running now: no clean windows yet
+        rates = [r for _, r in lines]
+        rates = lines[len(rates) - rates[::-1].index("-") - 1:] if "-" in rates else []  # since the restart
+        # a window counts only if it started (previous line's time) after the eval finished
+        rates = [float(r) for (t0, _), (t, r) in zip(rates, rates[1:]) if t0 > cut]
         kd_log = re.findall(r"\] step \d+/\d+ epoch \d+ loss \S+ kd ([\d.e-]+)", since)
         if kd_log:
             kd = kd_log
@@ -96,8 +104,8 @@ def train_info():
             first.setdefault(int(n), sec(x, y, z))
         n1 = max(first) if first else None
         live = first[n1] - first[n1 - 1] if n1 and n1 - 1 in first and first[n1] >= first[n1 - 1] else None
-        if live is not None or avg:
-            s_per_step = live if live is not None else avg
+        if avg or live is not None:
+            s_per_step = avg or live
         elif len(bars) > 1:  # Lightning's rate counts the skipped steps; use elapsed time over steps actually run
             (s0, *_), (s1, x, y, z) = bars[0], bars[-1]
             s_per_step = sec(x, y, z) / max(int(s1) - int(s0), 1)
