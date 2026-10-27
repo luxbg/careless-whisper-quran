@@ -75,7 +75,7 @@ def train_info():
     of = int(m[2]) if m[2] != "?" else None
     if of is None and FULL:  # resumed mid-epoch: Lightning counts the global step against an unknown length
         full = log.read_text(errors="replace")
-        of = int(re.findall(r"\d+/(\d+) \[", full)[-1])  # epoch length from the first run's bar
+        of = int(re.search(r"Epoch \d+:[^\[\n]*?\d+/(\d+) \[", full)[1])  # epoch length from the first run's training bar (not a val bar)
         since = full[full.rindex("Sanity Checking"):]  # this attempt only
         bars = re.findall(r"\| *(\d+)/\? \[(\d+):(\d+)(?::(\d+))?<", since)
         bars = [x for x in bars if int(x[0])]  # the bar starts at 0, then jumps to the checkpoint step
