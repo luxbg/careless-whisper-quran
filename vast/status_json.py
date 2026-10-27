@@ -88,14 +88,26 @@ def train_info():
         kd_log = re.findall(r"\] step \d+/\d+ epoch \d+ loss \S+ kd ([\d.e-]+)", since)
         if kd_log:
             kd = kd_log
-        if rates:
-            s_per_step = sum(rates) / len(rates)
+        avg = sum(rates) / len(rates) if rates else None  # for the ETA: steadier than the live rate
+        # live rate: last ~5 steps from the bar's elapsed clock (same attempt: the clock never runs backwards)
+        sec = lambda x, y, z: int(x) * 3600 + int(y) * 60 + int(z) if z else int(x) * 60 + int(y)
+        tail = [(int(n), sec(x, y, z)) for n, x, y, z in re.findall(r"\| *(\d+)/\? \[(\d+):(\d+)(?::(\d+))?<", text)]
+        live = None
+        if tail:
+            n1, t1 = tail[-1]
+            for n0, t0 in reversed(tail):
+                if t0 > t1 or n0 > n1:
+                    break
+                if n1 - n0 >= 5:
+                    live = (t1 - t0) / (n1 - n0)
+                    break
+        if live or avg:
+            s_per_step = live or avg
         elif len(bars) > 1:  # Lightning's rate counts the skipped steps; use elapsed time over steps actually run
             (s0, *_), (s1, x, y, z) = bars[0], bars[-1]
-            secs = int(x) * 3600 + int(y) * 60 + int(z) if z else int(x) * 60 + int(y)
-            s_per_step = secs / max(int(s1) - int(s0), 1)
-        return {"step": g % of, "of": of, "epoch": g // of, "s_per_step": s_per_step, "loss": float(m["loss"]),
-                "kd": float(kd[-1]) if kd else None}
+            s_per_step = sec(x, y, z) / max(int(s1) - int(s0), 1)
+        return {"step": g % of, "of": of, "epoch": g // of, "s_per_step": s_per_step, "s_per_step_avg": avg or s_per_step,
+                "loss": float(m["loss"]), "kd": float(kd[-1]) if kd else None}
     return {"step": int(m[1]), "of": of, "epoch": int(ep[-1]) if ep else None, "s_per_step": s_per_step, "loss": float(m["loss"]), "kd": float(kd[-1]) if kd else None}
 
 
