@@ -89,20 +89,15 @@ def train_info():
         if kd_log:
             kd = kd_log
         avg = sum(rates) / len(rates) if rates else None  # for the ETA: steadier than the live rate
-        # live rate: last ~5 steps from the bar's elapsed clock (same attempt: the clock never runs backwards)
+        # live rate: the last single step, from the bar's elapsed clock at the first redraw of each step count
         sec = lambda x, y, z: int(x) * 3600 + int(y) * 60 + int(z) if z else int(x) * 60 + int(y)
-        tail = [(int(n), sec(x, y, z)) for n, x, y, z in re.findall(r"\| *(\d+)/\? \[(\d+):(\d+)(?::(\d+))?<", text)]
-        live = None
-        if tail:
-            n1, t1 = tail[-1]
-            for n0, t0 in reversed(tail):
-                if t0 > t1 or n0 > n1:
-                    break
-                if n1 - n0 >= 5:
-                    live = (t1 - t0) / (n1 - n0)
-                    break
-        if live or avg:
-            s_per_step = live or avg
+        first = {}
+        for n, x, y, z in re.findall(r"\| *(\d+)/\? \[(\d+):(\d+)(?::(\d+))?<", text):
+            first.setdefault(int(n), sec(x, y, z))
+        n1 = max(first) if first else None
+        live = first[n1] - first[n1 - 1] if n1 and n1 - 1 in first and first[n1] >= first[n1 - 1] else None
+        if live is not None or avg:
+            s_per_step = live if live is not None else avg
         elif len(bars) > 1:  # Lightning's rate counts the skipped steps; use elapsed time over steps actually run
             (s0, *_), (s1, x, y, z) = bars[0], bars[-1]
             s_per_step = sec(x, y, z) / max(int(s1) - int(s0), 1)
