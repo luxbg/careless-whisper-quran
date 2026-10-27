@@ -48,8 +48,9 @@ def clean_tail(path: Path, n=14):
     """Last n readable lines: progress bars keep only their latest redraw, onnxruntime warnings dropped."""
     lines = [l.rsplit("\r", 1)[-1].rstrip() for l in path.read_text(errors="replace")[-200_000:].split("\n")]
     lines = [re.sub(r"\x1b\[[\d;]*m", "", l)[:220] for l in lines if l and "onnxruntime" not in l and "Warning" not in l]
-    lines = [l for l in lines if not (re.search(r"(it/s|s/it)", l) and "%|" not in l)]  # torn progress-bar fragments
-    key = lambda l: (m := re.match(r"^(.*?):\s+\d+%\|", l)) and m[1]
+    bar = r"(\d+%\||\| *\d+/\? \[)"  # "NN%|" or, after a resume, "|  | 8900/? ["
+    lines = [l for l in lines if not (re.search(r"(it/s|s/it)", l) and not re.search(bar, l))]  # torn progress-bar fragments
+    key = lambda l: (m := re.match(r"^(.*?):\s+(\d+%)?\|", l)) and m[1]
     lines = [l for i, l in enumerate(lines) if not (key(l) and i + 1 < len(lines) and key(lines[i + 1]) == key(l))]
     return lines[-n:]
 

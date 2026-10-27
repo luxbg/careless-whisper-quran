@@ -12,7 +12,32 @@ from benchmark import StepTimer
 from training_code.utils import Config, parse_cmdl
 from pytorch_lightning.loggers import  CSVLogger, WandbLogger
 from pytorch_lightning import Trainer, seed_everything
-from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint, EarlyStopping
+from pytorch_lightning.callbacks import Callback, LearningRateMonitor, ModelCheckpoint, EarlyStopping
+import time
+
+
+class StepLog(Callback):
+    """Plain log lines (progress bars redraw in place and are hard to tail): every N steps and after each validation."""
+    def __init__(self, every=50):
+        self.every, self.t = every, None
+
+    def on_train_batch_end(self, trainer, *args):
+        g = trainer.global_step
+        if g % self.every or not trainer.is_global_zero:
+            return
+        now, m = time.time(), trainer.callback_metrics
+        rate = f"{(now - self.t) / self.every:.2f} s/step" if self.t else "-"
+        self.t = now
+        f = lambda k: f"{m[k].item():.4f}" if k in m else "-"
+        print(f"[{time.strftime('%FT%TZ', time.gmtime())}] step {g}/{trainer.estimated_stepping_batches} epoch {trainer.current_epoch} "
+              f"loss {f('train/loss')} kd {f('train/kd')} lr {f('train/lr')} {rate}", flush=True)
+
+    def on_validation_end(self, trainer, *args):
+        if trainer.sanity_checking or not trainer.is_global_zero:
+            return
+        m = trainer.callback_metrics
+        print(f"[{time.strftime('%FT%TZ', time.gmtime())}] VAL step {trainer.global_step} " +
+              " ".join(f"{k}={m[k].item():.4f}" for k in ("val/wer_epoch", "val/cer_epoch", "val/loss_epoch") if k in m), flush=True)
 
 # faulthandler.enable()
 # faulthandler.dump_traceback_later(900, repeat=False, file=sys.stderr)
@@ -61,7 +86,7 @@ def train_model(log_output_dir, check_output_dir, model_name, train_set, val_set
         every_n_train_steps=cfg.ckpt_every_n_steps
     )
 
-    callback_list = [checkpoint_callback, steps_ckpt_callback, LearningRateMonitor(logging_interval="step")]
+    callback_list = [checkpoint_callback, steps_ckpt_callback, LearningRateMonitor(logging_interval="step"), StepLog()]
     
     if cfg.early_stop:
         early_stop_callback = EarlyStopping(

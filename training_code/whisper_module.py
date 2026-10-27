@@ -281,10 +281,10 @@ class LoRAStreamedWhisper(WhisperCustomModel):
             clone_labels = labels.clone()
             
             # ignore irrelevant labels
-            clone_labels[~mask] = -100
-            
+            clone_labels.masked_fill_(~mask, -100)  # no boolean-index nonzero() -> no GPU sync per slice
+
             # mark eot labels
-            clone_labels[range(labels.shape[0]), eot_indices] = self.tokenizer.eot 
+            clone_labels[torch.arange(labels.shape[0], device=labels.device), eot_indices] = self.tokenizer.eot
             return clone_labels
 
     def _get_sample_points(self, endpoints: Tensor):
