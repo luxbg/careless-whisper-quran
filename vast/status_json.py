@@ -82,7 +82,15 @@ def train_info():
         bars = re.findall(r"\| *(\d+)/\? \[(\d+):(\d+)(?::(\d+))?<", since)
         bars = [x for x in bars if int(x[0])]  # the bar starts at 0, then jumps to the checkpoint step
         g = int(m[1])
-        if len(bars) > 1:  # Lightning's rate counts the skipped steps; use elapsed time over steps actually run
+        # StepLog lines (train.py) carry the real wall time per step; average the last 4 windows (batch lengths vary)
+        rates = re.findall(r"\] step \d+/\d+ epoch \d+ loss \S+ kd \S+ lr \S+ (-|[\d.]+(?= s/step))", full)
+        rates = [float(r) for r in rates[len(rates) - rates[::-1].index("-"):] ][-4:] if "-" in rates else []  # since the restart
+        kd_log = re.findall(r"\] step \d+/\d+ epoch \d+ loss \S+ kd ([\d.e-]+)", since)
+        if kd_log:
+            kd = kd_log
+        if rates:
+            s_per_step = sum(rates) / len(rates)
+        elif len(bars) > 1:  # Lightning's rate counts the skipped steps; use elapsed time over steps actually run
             (s0, *_), (s1, x, y, z) = bars[0], bars[-1]
             secs = int(x) * 3600 + int(y) * 60 + int(z) if z else int(x) * 60 + int(y)
             s_per_step = secs / max(int(s1) - int(s0), 1)
