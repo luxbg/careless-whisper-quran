@@ -6,6 +6,10 @@ import torch.utils.checkpoint
 
 from torch import Tensor
 from typing import Optional
+
+# Training sets this (train.py): attention through F.scaled_dot_product_attention (memory-efficient kernel, no
+# materialized fp32 score matrix). Only for the no-cache paths; returns qk=None, which training never reads.
+SDPA = False
 from .model import AudioEncoder, TextDecoder, Whisper
 
 from .streaming_decoding import DecodingTask, DecodingOptions, DecodingResult
@@ -110,6 +114,10 @@ class LoRAMultiHeadAttention(LightningModule):
     ):
         n_batch, n_ctx, n_state = q.shape
         _, k_ctx, _ = k.shape
+        if SDPA and kv_cache is None and (mask is None or k_ctx == n_ctx):
+            h = lambda t: t.view(*t.shape[:2], self.n_head, -1).transpose(1, 2)
+            m = None if mask is None else mask[:n_ctx, :n_ctx].to(q.dtype)
+            return F.scaled_dot_product_attention(h(q), h(k), h(v), attn_mask=m).transpose(1, 2).flatten(start_dim=2), None
         scale = (n_state // self.n_head) ** -0.25
         q = q.view(*q.shape[:2], self.n_head, -1).permute(0, 2, 1, 3) * scale
         k = k.view(*k.shape[:2], self.n_head, -1).permute(0, 2, 3, 1) * scale

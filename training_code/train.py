@@ -8,6 +8,8 @@ try:
 except ImportError:
     from ds_dict import ds_paths
 from whisper_module import LoRAStreamedWhisper
+import whisper_rt.streaming_model as streaming_model
+streaming_model.SDPA = os.environ.get("WHISPER_SDPA", "1") == "1"  # fused attention in training (same math, verified)
 from benchmark import StepTimer
 from training_code.utils import Config, parse_cmdl
 from pytorch_lightning.loggers import  CSVLogger, WandbLogger
