@@ -30,7 +30,8 @@ if [ "$MODE" = prep ]; then
   (cd "$PREPARED_DIR"
     need=$("$PY" -c "import os, pandas as pd; have = set(os.listdir('train/audio')) if os.path.isdir('train/audio') else set()
 print(' '.join(f'train/{r}.tar' for r in sorted(pd.read_csv('meta/train.tsv', sep='\t').reciter.unique()) if r not in have))")
-    for a in 1 2 3 4 5; do "$ROOT/.venv/bin/hf" download Luxbg/quran-everyayah-aligned $need --repo-type dataset --local-dir . 2>&1 | tail -1 && break; sleep 30; done
+    # empty $need would make hf download the whole dataset
+    [ -n "$need" ] && for a in 1 2 3 4 5; do "$ROOT/.venv/bin/hf" download Luxbg/quran-everyayah-aligned $need --repo-type dataset --local-dir . 2>&1 | tail -1 && break; sleep 30; done
     for t in train/*.tar; do [ -f "$t" ] && tar xf "$t" && rm "$t"; done
     cp meta/train.tsv "$FULL_EA/train.tsv"; cp meta/validation.tsv "$FULL_EA/validation.tsv"; cp meta/test.tsv "$FULL_EA/test.tsv"
     echo "EveryAyah flac files: $(find train/audio -name '*.flac' | wc -l)")
