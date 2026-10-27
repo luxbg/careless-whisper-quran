@@ -46,7 +46,8 @@ STAMP = re.compile(r"^\[\d{4}-\d\d-\d\dT[\d:]+Z\] .+")
 
 def clean_tail(path: Path, n=14):
     """Last n readable lines: progress bars keep only their latest redraw, onnxruntime warnings dropped."""
-    lines = [l.rsplit("\r", 1)[-1].rstrip() for l in path.read_text(errors="replace")[-200_000:].split("\n")]
+    text = re.sub(r"(?<!\n)(\[20\d\d-\d\d-\d\dT[\d:]+Z\] )", r"\n\1", path.read_text(errors="replace")[-200_000:])  # StepLog glued to a bar
+    lines = [l.rsplit("\r", 1)[-1].rstrip() for l in text.split("\n")]
     lines = [re.sub(r"\x1b\[[\d;]*m", "", l)[:220] for l in lines if l and "onnxruntime" not in l and "Warning" not in l]
     bar = r"(\d+%\||\| *\d+/\? \[)"  # "NN%|" or, after a resume, "|  | 8900/? ["
     lines = [l for l in lines if not (re.search(r"(it/s|s/it)", l) and not re.search(bar, l))]  # torn progress-bar fragments

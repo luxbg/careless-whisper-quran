@@ -28,15 +28,15 @@ class StepLog(Callback):
         now, m = time.time(), trainer.callback_metrics
         rate = f"{(now - self.t) / self.every:.2f} s/step" if self.t else "-"
         self.t = now
-        f = lambda k: f"{m[k].item():.4f}" if k in m else "-"
-        print(f"[{time.strftime('%FT%TZ', time.gmtime())}] step {g}/{trainer.estimated_stepping_batches} epoch {trainer.current_epoch} "
+        f = lambda k: f"{m[k].item():.4g}" if k in m else "-"
+        print(f"\n[{time.strftime('%FT%TZ', time.gmtime())}] step {g}/{trainer.estimated_stepping_batches} epoch {trainer.current_epoch} "
               f"loss {f('train/loss')} kd {f('train/kd')} lr {f('train/lr')} {rate}", flush=True)
 
     def on_validation_end(self, trainer, *args):
         if trainer.sanity_checking or not trainer.is_global_zero:
             return
         m = trainer.callback_metrics
-        print(f"[{time.strftime('%FT%TZ', time.gmtime())}] VAL step {trainer.global_step} " +
+        print(f"\n[{time.strftime('%FT%TZ', time.gmtime())}] VAL step {trainer.global_step} " +
               " ".join(f"{k}={m[k].item():.4f}" for k in ("val/wer_epoch", "val/cer_epoch", "val/loss_epoch") if k in m), flush=True)
 
 # faulthandler.enable()
