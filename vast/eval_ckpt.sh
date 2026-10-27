@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# On the box, next to training: base vs a training ckpt, real 300 ms streaming, on a validation sample
-# (200 EveryAyah + 8 per Muaalem mushaf) and on Muaalem test_unseen (200 per reciter). Niced; one eval at a time
-# (two at once took VRAM to 39/40 GB next to training).
+# On the box, next to training: a training ckpt on the baseline sets (docs/plan-muaalem.md), so numbers compare with
+# base (unseen 0.47%, EveryAyah 0.81%) and step 24.9k (3.31% / 4.62% at 300 ms):
+#   unseen = the baseline's 577 Amer + Al-Akhdar segments (runs/eval-base-sets/unseen577.tsv), EveryAyah test first 300.
+# Two chains in parallel, niced: real 300 ms streaming, and whole-clip with the block mask (what training validation
+# measures). Both together take ~7 GB VRAM; check headroom first (training ~22 GB with SDPA).
 # Usage: vast/eval_ckpt.sh <ckpt> <name>     (tmux "evalck"; out runs/eval-<name>/)
 set -euo pipefail
 source "$(dirname "$0")/config.sh"
@@ -13,25 +15,16 @@ if [ -z "${TMUX:-}" ]; then
   echo "eval in tmux 'evalck'; log $O/run.log"; exit 0
 fi
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
-"$PY" - "$O" <<'PYEOF'
-import sys, pandas as pd
-o = sys.argv[1]
-ea = pd.read_csv("prepared-full/validation.tsv", sep="\t").sample(200, random_state=0)
-mu = pd.read_csv("prepared-muaalem-full/validation.tsv", sep="\t")
-mu = mu.groupby("moshaf_id", group_keys=False).apply(lambda g: g.sample(min(8, len(g)), random_state=0))
-v = pd.concat([ea.assign(source="everyayah"), mu.assign(source="muaalem")])
-v.to_csv(f"{o}/val_sample.tsv", sep="\t", index=False)
-u = pd.read_csv("prepared-muaalem-full/test_unseen.tsv", sep="\t")
-u = u.groupby("moshaf_id", group_keys=False).apply(lambda g: g.sample(200, random_state=0))
-u.to_csv(f"{o}/unseen_sample.tsv", sep="\t", index=False)
-print("val", len(v), "unseen", len(u))
-PYEOF
-E="$PY -m quran.eval_streaming --base $BASE_PT --device cuda --limit 0 --progress-every 50"
-S=(--lora "$CK" --chunk-ms 300 --look-back 8 --max-tokens 8)
+U=runs/eval-base-sets/unseen577.tsv
+E="$PY -m quran.eval_streaming --base $BASE_PT --lora $CK --device cuda --progress-every 50"
+S=(--chunk-ms 300 --look-back 8 --max-tokens 8)
+G=(--group-by moshaf_id style reciter)
 log "evals start"
-FAIL=0
-$E "${S[@]}" --tsv $O/val_sample.tsv --group-by source --out $O/stream-val.json > $O/stream-val.log 2>&1 || FAIL=1
-$E --offline --tsv $O/val_sample.tsv --group-by source --out $O/base-val.json > $O/base-val.log 2>&1 || FAIL=1
-$E "${S[@]}" --tsv $O/unseen_sample.tsv --group-by moshaf_id --out $O/stream-unseen.json > $O/stream-unseen.log 2>&1 || FAIL=1
-$E --offline --tsv $O/unseen_sample.tsv --group-by moshaf_id --out $O/base-unseen.json > $O/base-unseen.log 2>&1 || FAIL=1
+{ $E "${S[@]}" --limit 0 --tsv $U "${G[@]}" --out $O/stream300-unseen.json > $O/stream300-unseen.log 2>&1
+  $E "${S[@]}" --limit 300 --tsv "$PREPARED_DIR/test.tsv" --group-by reciter --out $O/stream300-everyayah.json > $O/stream300-everyayah.log 2>&1; } &
+P1=$!
+{ $E --offline --limit 0 --tsv $U "${G[@]}" --out $O/offline-unseen.json > $O/offline-unseen.log 2>&1
+  $E --offline --limit 300 --tsv "$PREPARED_DIR/test.tsv" --group-by reciter --out $O/offline-everyayah.json > $O/offline-everyayah.log 2>&1; } &
+P2=$!
+FAIL=0; for p in $P1 $P2; do wait $p || FAIL=1; done
 rm -f "$CK"; log "evals done (fail=$FAIL)"; touch $O/DONE
