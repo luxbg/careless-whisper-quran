@@ -60,6 +60,21 @@ FULL = (RUNS / "full-prep.log").exists()  # option A full run (vast/full_optA.sh
 STAGE_LOGS = ("full-prep.log", "full-train.log") if FULL else ("pilot.log", "autostart.log", "old/autostart.log")
 
 
+def steplog_avg(full):
+    """Mean s/step over StepLog windows (train.py, real wall time per step) since the restart and since the last
+    checkpoint eval finished (evals share the GPU and slow training ~2x, so windows during one would skew it)."""
+    lines = re.findall(r"\[(\S+)Z\] step \d+/\d+ epoch \d+ loss \S+ kd \S+ lr \S+ (-|[\d.]+(?= s/step))", full)
+    # eval end = last write to any eval log (a killed eval never writes "evals done" or DONE)
+    cut = max([time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(f.stat().st_mtime)) for f in RUNS.glob("eval-*/*.log")] or [""])
+    if subprocess.run(["pgrep", "-f", "[q]uran.eval_streaming"], capture_output=True).returncode == 0:
+        cut = "9999"  # an eval is running now: no clean windows yet
+    rates = [r for _, r in lines]
+    rates = lines[len(rates) - rates[::-1].index("-") - 1:] if "-" in rates else []  # since the restart
+    # a window counts only if it started (previous line's time) after the eval finished
+    rates = [float(r) for (t0, _), (t, r) in zip(rates, rates[1:]) if t0 > cut]
+    return sum(rates) / len(rates) if rates else None
+
+
 def train_info():
     log = RUNS / ("train-full.log" if FULL else "train.log")
     if not log.exists():
@@ -82,21 +97,10 @@ def train_info():
         bars = re.findall(r"\| *(\d+)/\? \[(\d+):(\d+)(?::(\d+))?<", since)
         bars = [x for x in bars if int(x[0])]  # the bar starts at 0, then jumps to the checkpoint step
         g = int(m[1])
-        # StepLog lines (train.py) carry the real wall time per step; average the last 4 windows (batch lengths vary)
-        # average over the StepLog windows since the restart and since the last checkpoint eval finished (evals share
-        # the GPU and slow training ~2x, so windows during one would skew it)
-        lines = re.findall(r"\[(\S+)Z\] step \d+/\d+ epoch \d+ loss \S+ kd \S+ lr \S+ (-|[\d.]+(?= s/step))", full)
-        cut = max([t for l in RUNS.glob("eval-*/run.log") for t in re.findall(r"\[(\S+)Z\] evals done", l.read_text())] or [""])
-        if any(not (l.parent / "DONE").exists() for l in RUNS.glob("eval-*/run.log")):
-            cut = "9999"  # an eval is running now: no clean windows yet
-        rates = [r for _, r in lines]
-        rates = lines[len(rates) - rates[::-1].index("-") - 1:] if "-" in rates else []  # since the restart
-        # a window counts only if it started (previous line's time) after the eval finished
-        rates = [float(r) for (t0, _), (t, r) in zip(rates, rates[1:]) if t0 > cut]
         kd_log = re.findall(r"\] step \d+/\d+ epoch \d+ loss \S+ kd ([\d.e-]+)", since)
         if kd_log:
             kd = kd_log
-        avg = sum(rates) / len(rates) if rates else None  # for the ETA: steadier than the live rate
+        avg = steplog_avg(full)  # for the ETA: steadier than the live rate
         # live rate: the last single step, from the bar's elapsed clock at the first redraw of each step count
         sec = lambda x, y, z: int(x) * 3600 + int(y) * 60 + int(z) if z else int(x) * 60 + int(y)
         first = {}
@@ -111,7 +115,8 @@ def train_info():
             s_per_step = sec(x, y, z) / max(int(s1) - int(s0), 1)
         return {"step": g % of, "of": of, "epoch": g // of, "s_per_step": s_per_step, "s_per_step_avg": avg or s_per_step,
                 "loss": float(m["loss"]), "kd": float(kd[-1]) if kd else None}
-    return {"step": int(m[1]), "of": of, "epoch": int(ep[-1]) if ep else None, "s_per_step": s_per_step, "loss": float(m["loss"]), "kd": float(kd[-1]) if kd else None}
+    avg = steplog_avg(log.read_text(errors="replace")) if FULL else None
+    return {"step": int(m[1]), "of": of, "epoch": int(ep[-1]) if ep else None, "s_per_step": avg or s_per_step, "s_per_step_avg": avg or s_per_step, "loss": float(m["loss"]), "kd": float(kd[-1]) if kd else None}
 
 
 def data_sizes():
