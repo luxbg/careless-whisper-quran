@@ -10,6 +10,13 @@ from typing import Optional
 # Training sets this (train.py): attention through F.scaled_dot_product_attention (memory-efficient kernel, no
 # materialized fp32 score matrix). Only for the no-cache paths; returns qk=None, which training never reads.
 SDPA = False
+# Training sets this too (train.py): under autocast, attention inputs are cast to bf16 once instead of in every
+# q/k/v linear and its LoRA, and the logits use a cached bf16 copy of the frozen token embedding (same values).
+FAST = False
+
+
+def _lp(x: Tensor) -> Tensor:
+    return x.to(torch.get_autocast_gpu_dtype()) if FAST and torch.is_autocast_enabled() else x
 from .model import AudioEncoder, TextDecoder, Whisper
 
 from .streaming_decoding import DecodingTask, DecodingOptions, DecodingResult
@@ -95,9 +102,14 @@ class LoRAMultiHeadAttention(LightningModule):
         kv_cache: dict = None,
         *args, **kwargs
     ):    
+        x = _lp(x)
         q = self.query(x)
 
-        if kv_cache is None or xa is None or self.key not in kv_cache:
+        if isinstance(xa, tuple):
+            # cross-attention keys/values computed once per step (StreamingTextDecoder.cross_kv), sliced per prefix
+            k, v = (t.to(q.dtype) for t in xa)
+        elif kv_cache is None or xa is None or self.key not in kv_cache:
+            xa = None if xa is None else _lp(xa)
             k = self.key(x if xa is None else xa)
             v = self.value(x if xa is None else xa)
             
@@ -245,7 +257,12 @@ class StreamingTextDecoder(TextDecoder):
                                                       block.cross_attn.out,
                                                       rank)
             wrap_mlp_lora(block, mlp_rank)
-    
+
+    def cross_kv(self, xa: Tensor) -> list:
+        """Each block's cross-attention (k, v) over the whole audio. Linears act per frame, so a prefix's k/v are
+        these sliced: pass [(k[:, :i], v[:, :i]), ...] as xa instead of re-projecting xa[:, :i] for every slice."""
+        return [(b.cross_attn.key(_lp(xa)), b.cross_attn.value(_lp(xa))) for b in self.blocks]
+
     def forward(self, x: Tensor, xa: Tensor, kv_cache: dict = None, dump_type: str = None, **kwargs):
         """
         x : torch.LongTensor, shape = (batch_size, <= n_ctx)
@@ -259,15 +276,22 @@ class StreamingTextDecoder(TextDecoder):
             offset = next(iter(kv_cache.values())).shape[1] if kv_cache else 0
             x = self.token_embedding(x) + self.positional_embedding[offset : offset + x.shape[-1]]
         
-        x = x.to(xa.dtype)
+        per_block = isinstance(xa, list)  # precomputed cross-attention (k, v) per block, see cross_kv
+        x = x.to(xa[0][0].dtype if per_block else xa.dtype)
 
-        for block in self.blocks:
-            x = block(x, xa, mask=self.mask, kv_cache=kv_cache)
+        for j, block in enumerate(self.blocks):
+            x = block(x, xa[j] if per_block else xa, mask=self.mask, kv_cache=kv_cache)
 
         x = self.ln(x)
-        logits = (
-            x @ torch.transpose(self.token_embedding.weight.to(x.dtype), 0, 1)
-        ).float()
+        w = self.token_embedding.weight
+        if FAST and torch.is_autocast_enabled() and not w.requires_grad:
+            lw = self.__dict__.get("_logits_w")
+            if lw is None or lw.device != w.device:
+                lw = self._logits_w = w.detach().to(torch.get_autocast_gpu_dtype())
+            w = lw
+        else:
+            w = w.to(x.dtype)
+        logits = (x @ torch.transpose(w, 0, 1)).float()
         
         return logits
 
@@ -514,3 +538,14 @@ class StreamingWhisper(Whisper):
 
     # refers to function from streaming_decoding, streaming_transcribe library
     transcribe = transcribe_function
+
+def bf16_frozen_base(model: nn.Module) -> int:
+    """Store frozen Linear/Conv1d weights in bf16 (autocast casts them to bf16 for every matmul anyway; with
+    model.AUTOCAST_WEIGHTS that per-call cast disappears). LayerNorms and embeddings stay fp32. Returns #tensors."""
+    n = 0
+    for mod in model.modules():
+        if isinstance(mod, (nn.Linear, nn.Conv1d)):
+            for p in (mod.weight, mod.bias):
+                if p is not None and not p.requires_grad and p.dtype == torch.float32:
+                    p.data = p.data.to(torch.bfloat16); n += 1
+    return n

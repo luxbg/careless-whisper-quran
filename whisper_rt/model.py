@@ -32,22 +32,27 @@ class LayerNorm(nn.LayerNorm):
         return super().forward(x.float()).type(x.dtype)
 
 
+# Training sets this (train.py) with frozen weights stored in bf16: under autocast leave the weights as they are
+# (autocast casts them to its dtype anyway, same values) instead of .to(x.dtype), which would round-trip bf16 -> fp32 -> bf16.
+AUTOCAST_WEIGHTS = False
+
+
+def _w(t: Optional[Tensor], x: Tensor) -> Optional[Tensor]:
+    if t is None or (AUTOCAST_WEIGHTS and torch.is_autocast_enabled()):
+        return t
+    return t.to(x.dtype)
+
+
 class Linear(nn.Linear):
     def forward(self, x: Tensor) -> Tensor:
-        return F.linear(
-            x,
-            self.weight.to(x.dtype),
-            None if self.bias is None else self.bias.to(x.dtype),
-        )
+        return F.linear(x, _w(self.weight, x), _w(self.bias, x))
 
 
 class Conv1d(nn.Conv1d):
     def _conv_forward(
         self, x: Tensor, weight: Tensor, bias: Optional[Tensor]
     ) -> Tensor:
-        return super()._conv_forward(
-            x, weight.to(x.dtype), None if bias is None else bias.to(x.dtype)
-        )
+        return super()._conv_forward(x, _w(weight, x), _w(bias, x))
 
 
 def sinusoids(length, channels, max_timescale=10000):

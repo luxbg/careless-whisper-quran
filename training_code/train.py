@@ -10,6 +10,9 @@ except ImportError:
 from whisper_module import LoRAStreamedWhisper
 import whisper_rt.streaming_model as streaming_model
 streaming_model.SDPA = os.environ.get("WHISPER_SDPA", "1") == "1"  # fused attention in training (same math, verified)
+# cross-attn k/v once per step, bf16 frozen weights, casts once (same math, see streaming_model.FAST)
+import whisper_rt.model
+streaming_model.FAST = whisper_rt.model.AUTOCAST_WEIGHTS = os.environ.get("WHISPER_FAST", "1") == "1"
 from benchmark import StepTimer
 from training_code.utils import Config, parse_cmdl
 from pytorch_lightning.loggers import  CSVLogger, WandbLogger

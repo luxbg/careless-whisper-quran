@@ -192,6 +192,8 @@ class LoRAStreamedWhisper(WhisperCustomModel):
             if "lora" not in n:
                 p.requires_grad = False
         whisper_rt.streaming_model.LoraLayer.dropout_p = cfg.lora_dropout
+        if whisper_rt.streaming_model.FAST and str(cfg.precision).startswith("bf16"):
+            print(f"bf16 frozen base: {whisper_rt.streaming_model.bf16_frozen_base(self.model)} tensors")
 
         self._make_tokenizer()
         self.normalizer = EnglishTextNormalizer() if lang == "en" else whitespace_normalizer
@@ -409,10 +411,15 @@ class LoRAStreamedWhisper(WhisperCustomModel):
             optimizer = self.optimizers()
             optimizer.zero_grad()
         feats = audio_features.detach().requires_grad_(train)
+        # cross-attention k/v projected once over the whole clip and sliced per prefix (same values: the projections
+        # act per frame); gradients collect on fp32 detached copies like feats and go back through once after the loop
+        kv = self.model.decoder.cross_kv(feats) if whisper_rt.streaming_model.FAST else None
+        kv_d = [tuple(t.detach().float().requires_grad_(train) for t in p) for p in kv] if kv else None
         loss = torch.zeros((), device=input_ids.device)
         kd_total = torch.zeros((), device=input_ids.device)
         for i in sample_points:
-            out = self.model.decoder(dec_input_ids, feats[:, :i], dump_type="None")
+            xa = [(k[:, :i], v[:, :i]) for k, v in kv_d] if kv else feats[:, :i]
+            out = self.model.decoder(dec_input_ids, xa, dump_type="None")
             frame_labels = self._calc_labels(labels, endpoints, i)
             slice_loss = self.loss_fn(out.view(-1, out.size(-1)), frame_labels.view(-1)) / len(sample_points)
             if teacher is not None:
@@ -431,6 +438,8 @@ class LoRAStreamedWhisper(WhisperCustomModel):
             del out
 
         if train:
+            if kv:
+                torch.autograd.backward([t for p in kv for t in p], [d.grad.to(t.dtype) for p, pd in zip(kv, kv_d) for t, d in zip(p, pd)])
             audio_features.backward(feats.grad)
             if self.cfg.grad_clip:
                 self.clip_gradients(optimizer, gradient_clip_val=self.cfg.grad_clip, gradient_clip_algorithm="norm")
