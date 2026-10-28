@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rolling Transcript</title>
+<style>
+@font-face { font-family: Hafs; src: url(/font.ttf); }
+:root { --bg: #faf8f3; --fg: #1d1b16; --muted: #8a8578; --live: #0b6e4f; }
+@media (prefers-color-scheme: dark) { :root { --bg: #15140f; --fg: #ece6d8; --muted: #8f897b; --live: #5fd3a5; } }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: Hafs, serif; }
+#bar { position: fixed; top: 8px; left: 12px; direction: ltr; font: 12px -apple-system, system-ui, sans-serif; color: var(--muted); }
+#text { padding: 40px 24px 30vh; font-size: clamp(30px, 4.5vw, 52px); line-height: 2.1; max-width: 1100px; margin: 0 auto; }
+.prev { color: var(--live); opacity: .6; }
+</style></head>
+<body>
+<div id="bar">behind <span id="behind">-</span>s</div>
+<div id="text"></div>
+<script>
+const esc = s => String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+new EventSource("/events").onmessage = m => {
+  const d = JSON.parse(m.data);
+  document.getElementById("behind").textContent = d.behind_s.toFixed(1);
+  document.getElementById("text").innerHTML = esc(d.committed) + (d.preview ? ` <span class="prev">${esc(d.preview)}</span>` : "");
+  window.scrollTo(0, document.body.scrollHeight);
+};
+</script>
+</body></html>

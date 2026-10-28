@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rolling Lab</title>
+<style>
+@font-face { font-family: Hafs; src: url(/font.ttf); }
+:root {
+  --bg: #f7f5f0; --panel: #ffffff; --fg: #1d1b16; --muted: #857f72; --line: #e4dfd3;
+  --accent: #0b6e4f; --accent-soft: #0b6e4f22; --warn: #b5541c; --bad: #c0392b; --info: #2f5fb3;
+  --db: #1d1b16; --floor: #9a9384; --thr: #0b6e4f; --quiet: #0b6e4f33; --win-a: #2f5fb31a; --win-b: #b5541c1a; --cur: #0b6e4f14;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #14130f; --panel: #1d1c17; --fg: #ece6d8; --muted: #8f897b; --line: #2e2c25;
+  --accent: #5fd3a5; --accent-soft: #5fd3a522; --warn: #e89a5c; --bad: #ef6b5c; --info: #7da6f0;
+  --db: #ece6d8; --floor: #7d776a; --thr: #5fd3a5; --quiet: #5fd3a533; --win-a: #7da6f022; --win-b: #e89a5c22; --cur: #5fd3a51a;
+} }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.45 -apple-system, system-ui, sans-serif; }
+header { position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line); padding: 8px 16px; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+h1 { font-size: 15px; margin: 0 8px 0 0; }
+.pill { color: var(--muted); white-space: nowrap; }
+.pill b { color: var(--fg); font-variant-numeric: tabular-nums; font-weight: 600; }
+.meter { display: inline-block; width: 70px; height: 6px; background: var(--line); border-radius: 3px; vertical-align: middle; overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--accent); width: 0; }
+.meter.warn i { background: var(--warn); }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--line); vertical-align: middle; }
+.dot.on { background: var(--accent); }
+.dot.rec { background: var(--bad); }
+button, select, input { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; }
+button { cursor: pointer; }
+button.primary { border-color: var(--accent); color: var(--accent); }
+button.rec { border-color: var(--bad); color: var(--bad); }
+select { max-width: 340px; }
+main { padding: 12px 16px 40px; display: grid; gap: 12px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 6px; font-weight: 600; display: flex; gap: 10px; align-items: center; }
+.card h2 .sp { flex: 1; }
+#tl { width: 100%; height: 230px; display: block; cursor: crosshair; }
+.legend { color: var(--muted); display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; }
+.legend span::before { content: ""; display: inline-block; width: 14px; height: 3px; margin-right: 5px; vertical-align: middle; background: var(--c); }
+#transcript { font-family: Hafs, serif; direction: rtl; font-size: clamp(22px, 2.6vw, 32px); line-height: 2; max-height: 40vh; overflow-y: auto; }
+#transcript .prev { color: var(--accent); opacity: .7; }
+#transcript .w { border-radius: 4px; }
+#wintext { font-family: Hafs, serif; direction: rtl; font-size: 20px; color: var(--muted); min-height: 1.6em; }
+.cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; }
+@media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+table { width: 100%; border-collapse: collapse; }
+td, th { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-variant-numeric: tabular-nums; }
+th { color: var(--muted); font-weight: 500; font-size: 12px; }
+td.ar { font-family: Hafs, serif; direction: rtl; font-size: 17px; line-height: 1.8; }
+.scroll { max-height: 420px; overflow-y: auto; }
+.tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+.tag.cut { background: #2f5fb322; color: var(--info); }
+.tag.restart, .tag.error, .tag.reject { background: #c0392b22; color: var(--bad); }
+.tag.dip { background: #b5541c22; color: var(--warn); }
+.params { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 16px; }
+.params label { display: grid; grid-template-columns: 1fr 80px; gap: 6px; align-items: center; }
+.params small { grid-column: 1 / -1; color: var(--muted); }
+.params input[type=number] { width: 80px; }
+.muted { color: var(--muted); }
+a.play { cursor: pointer; color: var(--accent); text-decoration: none; }
+</style></head>
+<body>
+<header>
+  <div class="row">
+    <h1>Rolling lab</h1>
+    <span class="pill"><span id="srcdot" class="dot"></span> <b id="source">connecting</b></span>
+    <span class="pill">model <b id="model">-</b></span>
+    <span class="pill">heard <b id="heard">-</b>s</span>
+    <span class="pill">behind <b id="behind">-</b>s</span>
+    <span class="pill"><b id="ms">-</b> ms/chunk</span>
+    <span class="pill">window <b id="win">-</b> · <b id="winlen">-</b>s <span class="meter" id="winm"><i></i></span></span>
+    <span class="pill">no new text <b id="since">-</b>s <span class="meter warn" id="stallm"><i></i></span></span>
+    <span class="pill">boundaries <b id="nb">-</b> · last <b id="lastb">-</b></span>
+    <span class="pill"><span id="pausedot" class="dot"></span> pause</span>
+  </div>
+  <div class="row" style="margin-top:6px">
+    <button id="mic" class="primary">● Start mic</button>
+    <select id="src"></select>
+    <select id="speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="0">max</option></select>
+    <button id="replay">Replay</button>
+    <button id="stop">Stop</button>
+    <button id="reset">Reset</button>
+    <a href="/view" target="_blank">open transcript tab ↗</a>
+    <span class="muted" id="hint">Mic sessions are saved under runs-live/rolling-lab and appear in the list for replay.</span>
+  </div>
+</header>
+<main>
+  <section class="card">
+    <h2>Timeline <span class="sp"></span>
+      <label><input type="checkbox" id="follow" checked> follow</label>
+      <label>span <select id="span"><option>30</option><option selected>60</option><option>120</option><option>300</option><option value="0">all</option></select> s</label>
+    </h2>
+    <canvas id="tl"></canvas>
+    <div class="legend">
+      <span style="--c:var(--db)">frame energy (dB)</span><span style="--c:var(--floor)">local floor (5th pct, last floor_s)</span>
+      <span style="--c:var(--thr)">quiet threshold (floor + quiet_db)</span><span style="--c:var(--quiet)">quiet frames</span>
+      <span style="--c:var(--info)">cut</span><span style="--c:var(--accent)">boundary / pause</span><span style="--c:var(--bad)">window restart</span>
+      <span class="muted">click a window to play it · drag to pan when not following</span>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Transcript (what the app would show) <span class="sp"></span><span class="muted" id="trailing"></span></h2>
+    <div id="transcript"></div>
+    <h2 style="margin-top:8px">Current window decode (raw)</h2>
+    <div id="wintext"></div>
+  </section>
+  <div class="cols">
+    <section class="card"><h2>Windows (committed)</h2><div class="scroll"><table>
+      <thead><tr><th>#</th><th>span</th><th>cut</th><th>b</th><th>ms</th><th>text</th></tr></thead><tbody id="wins"></tbody></table></div></section>
+    <section class="card"><h2>Events <span class="sp"></span><label><input type="checkbox" id="showpause"> pauses</label></h2><div class="scroll"><table>
+      <thead><tr><th>t</th><th>win</th><th>event</th><th>detail</th></tr></thead><tbody id="evs"></tbody></table></div></section>
+  </div>
+  <section class="card"><h2>Parameters (apply live) <span class="sp"></span><button id="defaults">Defaults</button></h2>
+    <div class="params" id="params"></div></section>
+</main>
+<script>
+const P = {
+  quiet_db: ["quiet within dB of floor", "a frame is quiet if its energy is within this of the local floor"],
+  floor_s: ["floor window s", "local floor = 5th percentile of the last N s (follows echo / crowd)"],
+  min_pause_ms: ["min pause ms", "quiet this long before a point counts as a boundary"],
+  pause_tail_ms: ["pause tail ms", "and still quiet this long after it"],
+  hard_s: ["window max s", "model limit ~29.4 s; commit flush needs 2 more chunks"],
+  soft_cut_s: ["soft cut after s (0 = off)", "window this long: cut at the next fresh pause (short windows decode faster)"],
+  stall_s: ["stall s", "no new text this long while speech goes on: cut at last boundary"],
+  overlap_s: ["dip overlap s", "no boundary at the max: next window starts this much earlier"],
+  min_boundary_s: ["min window before boundary s", "no boundary in a window's first N s"],
+  restart_on_empty: ["restart if no text at pause", "a window with no text at a pause moves its start there (suspect for the app bug)"],
+  shadow: ["shadow decoder (seamless)", "decode the next window from the last boundary ahead of time; at a cut it takes over with no re-decode"],
+  rebase: ["rebase when no pause", "window full with no pause: keep the decoded words, re-encode the kept audio once (else re-decode from 2 s back)"],
+  drop_muqattaat: ["drop muqatta'at", "at window start / after the basmala, also glued onto الرحيم"],
+};
+const $ = id => document.getElementById(id);
+let S = null, series = { db: [], loc: [], quiet: [] }, viewEnd = null, drag = null;
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  return r.json();
+}
+async function loadSources() {
+  const list = await (await fetch("/sources")).json();
+  const sel = $("src"), cur = sel.value;
+  sel.innerHTML = list.map(p => `<option value="${p}">${p.split("/").slice(-2).join("/")}</option>`).join("");
+  if (list.includes(cur)) sel.value = cur;
+}
+function buildParams(params) {
+  const box = $("params");
+  if (box.childElementCount) {
+    for (const k in params) { const el = $("p_" + k); if (el && document.activeElement !== el) { if (el.type === "checkbox") el.checked = params[k]; else el.value = params[k]; } }
+    return;
+  }
+  box.innerHTML = Object.entries(P).map(([k, [label, help]]) => typeof params[k] === "boolean"
+    ? `<label>${label}<input type="checkbox" id="p_${k}" ${params[k] ? "checked" : ""}><small>${help}</small></label>`
+    : `<label>${label}<input type="number" step="any" id="p_${k}" value="${params[k]}"><small>${help}</small></label>`).join("");
+  for (const k in P) $("p_" + k).addEventListener("change", e => post("/params", { [k]: e.target.type === "checkbox" ? e.target.checked : parseFloat(e.target.value) }));
+}
+
+// --- mic -----------------------------------------------------------------------------------------------------
+let mic = null;
+async function startMic() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(2048, 1, 1);
+  let buf = [], n = 0, sending = Promise.resolve();
+  proc.onaudioprocess = e => {
+    const x = new Float32Array(e.inputBuffer.getChannelData(0));
+    buf.push(x); n += x.length;
+    if (n >= 1600) {
+      const out = new Float32Array(n); let o = 0; for (const b of buf) { out.set(b, o); o += b.length; }
+      buf = []; n = 0;
+      sending = sending.then(() => fetch("/audio", { method: "POST", body: out.buffer }));
+    }
+  };
+  src.connect(proc); proc.connect(ctx.destination);
+  await post("/control", { action: "mic-start" });
+  series = { db: [], loc: [], quiet: [] };
+  mic = { stream, ctx, proc };
+  $("mic").textContent = "■ Stop mic"; $("mic").className = "rec";
+}
+async function stopMic() {
+  mic.proc.disconnect(); mic.stream.getTracks().forEach(t => t.stop()); await mic.ctx.close(); mic = null;
+  $("mic").textContent = "● Start mic"; $("mic").className = "primary";
+  await post("/control", { action: "mic-stop" });
+  setTimeout(loadSources, 1500);
+}
+$("mic").onclick = () => (mic ? stopMic() : startMic().catch(e => alert("mic: " + e)));
+$("replay").onclick = () => { if (mic) stopMic(); series = { db: [], loc: [], quiet: [] }; post("/control", { action: "replay", path: $("src").value, speed: $("speed").value }); };
+$("stop").onclick = () => post("/control", { action: "stop" });
+$("reset").onclick = () => { series = { db: [], loc: [], quiet: [] }; post("/control", { action: "reset" }); };
+$("defaults").onclick = () => post("/control", { action: "defaults" });
+
+// --- audio clips -------------------------------------------------------------------------------------------
+let player = null;
+function play(a, b) { if (player) player.pause(); player = new Audio(`/clip?start=${a}&end=${b}`); player.play(); }
+window.play = play;
+
+// --- state ---------------------------------------------------------------------------------------------------
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function render() {
+  if (!S) return;
+  $("source").textContent = S.source; $("model").textContent = S.model;
+  $("srcdot").className = "dot " + (mic ? "rec" : /replay/.test(S.source) ? "on" : "");
+  $("heard").textContent = S.heard_s.toFixed(1); $("behind").textContent = S.behind_s.toFixed(1); $("ms").textContent = S.ms;
+  $("win").textContent = S.win; $("winlen").textContent = S.win_len.toFixed(1);
+  $("winm").firstElementChild.style.width = Math.min(100, 100 * S.win_len / S.params.hard_s) + "%";
+  $("since").textContent = S.since_change.toFixed(1);
+  $("stallm").firstElementChild.style.width = Math.min(100, 100 * S.since_change / S.params.stall_s) + "%";
+  $("nb").textContent = S.boundaries; $("lastb").textContent = S.boundary == null ? "-" : S.boundary.toFixed(2) + "s";
+  $("pausedot").className = "dot " + (S.in_pause ? "on" : "");
+  $("transcript").innerHTML = esc(S.committed) + (S.preview ? ` <span class="prev">${esc(S.preview)}</span>` : "");
+  $("trailing").textContent = S.trailing ? "settled (pause)" : "";
+  $("wintext").textContent = S.win_text || "—";
+  $("wins").innerHTML = S.windows.slice().reverse().map(w => `<tr><td>${w.win}</td>
+    <td><a class="play" onclick="play(${w.start},${w.end})">▶ ${w.start.toFixed(1)}–${w.end.toFixed(1)}</a><br><span class="muted">${(w.end - w.start).toFixed(1)}s</span></td>
+    <td><span class="tag ${/dip/.test(w.kind) ? "dip" : "cut"}">${esc(w.kind)}</span>${w.joined ? '<br><span class="muted">joined</span>' : ""}</td>
+    <td>${w.boundaries}</td><td>${w.ms}</td><td class="ar">${esc(w.words)}${w.raw !== w.words ? `<br><span class="muted">raw: ${esc(w.raw)}</span>` : ""}</td></tr>`).join("");
+  const showPause = $("showpause").checked;
+  $("evs").innerHTML = S.events.filter(e => showPause || e.type !== "pause").slice(-150).reverse().map(e => {
+    let d = "";
+    if (e.type === "cut") d = `${esc(e.kind)} · ${e.start.toFixed(1)}–${e.end.toFixed(1)}`;
+    else if (e.type === "restart") d = `${esc(e.why)} (dropped ${e.dropped_s}s, no words lost)`;
+    else if (e.type === "pause") d = `${e.words} words settled (boundary ${e.at}s)`;
+    else if (e.type === "window") d = `starts at ${e.start.toFixed(2)}s` + (e.rebase ? " · rebase (kept words, one re-encode)" : e.handover ? " · seamless handover (shadow)" : " · decoding from scratch");
+    else if (e.type === "error") d = esc(e.why);
+    else if (e.type === "reject") d = `${esc(e.why)} (at ${e.at}s)`;
+    return `<tr><td>${e.t.toFixed(2)}</td><td>${e.win}</td><td><span class="tag ${e.type}">${e.type}</span></td><td>${d}</td></tr>`;
+  }).join("");
+  buildParams(S.params);
+}
+const es = new EventSource("/events");
+es.onmessage = m => { S = JSON.parse(m.data); render(); };
+es.onerror = () => { $("source").textContent = "disconnected (is rolling_lab running?)"; };
+
+async function pollSeries() {
+  try {
+    const r = await (await fetch(`/series?from=${series.db.length}`)).json();
+    if (r.start === series.db.length) { series.db.push(...r.db); series.loc.push(...r.loc); series.quiet.push(...r.quiet); }
+    else if (r.start === 0) series = { db: r.db, loc: r.loc, quiet: r.quiet };
+  } catch (e) {}
+  setTimeout(pollSeries, 400);
+}
+
+// --- timeline ------------------------------------------------------------------------------------------------
+const cv = $("tl"), g = cv.getContext("2d");
+function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+function draw() {
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const total = series.db.length / 100;
+  const spanSel = +$("span").value, span = spanSel || Math.max(10, total);
+  if ($("follow").checked || viewEnd == null) viewEnd = Math.max(span, total);
+  const t0 = viewEnd - span, X = t => (t - t0) / span * W;
+  const top = 18, bot = H - 22, Y = d => bot - (d + 90) / 90 * (bot - top);   // -90..0 dB
+  // windows
+  if (S) {
+    S.windows.forEach((w, i) => { g.fillStyle = css(i % 2 ? "--win-b" : "--win-a"); g.fillRect(X(w.start), top, X(w.end) - X(w.start), bot - top); });
+    g.fillStyle = css("--cur"); g.fillRect(X(S.win_start), top, X(S.win_start + S.win_len) - X(S.win_start), bot - top);
+  }
+  // quiet band
+  const a = Math.max(0, Math.floor(t0 * 100)), b = Math.min(series.db.length, Math.ceil(viewEnd * 100));
+  g.fillStyle = css("--quiet");
+  for (let f = a; f < b; f++) if (series.quiet[f]) g.fillRect(X(f / 100), bot, Math.max(1, W / span / 100), 8);
+  const line = (arr, color, dash, off = 0) => {
+    g.strokeStyle = color; g.setLineDash(dash); g.lineWidth = 1; g.beginPath();
+    const step = Math.max(1, Math.floor((b - a) / W));
+    for (let f = a; f < b; f += step) { const x = X(f / 100), y = Y(arr[f] + off); f === a ? g.moveTo(x, y) : g.lineTo(x, y); }
+    g.stroke(); g.setLineDash([]);
+  };
+  line(series.db, css("--db"), []);
+  line(series.loc, css("--floor"), []);
+  if (S) line(series.loc, css("--thr"), [4, 3], S.params.quiet_db);
+  // events
+  if (S) {
+    g.font = "11px -apple-system, system-ui"; g.textBaseline = "top";
+    for (const e of S.events) {
+      if (e.t < t0 || e.t > viewEnd) continue;
+      if (e.type === "cut") { g.fillStyle = css("--info"); g.fillRect(X(e.end) - 1, top - 14, 2, bot - top + 14); g.fillText(e.kind.split(",")[0], X(e.end) + 3, 2); }
+      if (e.type === "restart") { g.fillStyle = css("--bad"); g.fillRect(X(e.t) - 1, bot - 30, 2, 30); }
+      if (e.type === "pause") { g.fillStyle = css("--accent"); g.beginPath(); g.arc(X(e.t), top + 4, 3, 0, 7); g.fill(); }
+    }
+    if (S.boundary != null) { g.fillStyle = css("--accent"); g.fillRect(X(S.boundary) - 1, top, 2, bot - top); }
+  }
+  // axis
+  g.fillStyle = css("--muted"); g.textBaseline = "alphabetic";
+  const tick = span > 200 ? 30 : span > 60 ? 10 : 5;
+  for (let t = Math.ceil(t0 / tick) * tick; t <= viewEnd; t += tick) { g.fillRect(X(t), bot + 9, 1, 4); g.fillText(t + "s", X(t) + 2, H - 2); }
+  for (const d of [-80, -60, -40, -20]) g.fillText(d + " dB", 2, Y(d) - 2);
+  requestAnimationFrame(draw);
+}
+cv.addEventListener("mousedown", e => { drag = { x: e.clientX, end: viewEnd, moved: false }; });
+window.addEventListener("mousemove", e => {
+  if (!drag) return;
+  const span = +$("span").value || series.db.length / 100;
+  if (Math.abs(e.clientX - drag.x) > 3) { drag.moved = true; $("follow").checked = false; }
+  viewEnd = drag.end - (e.clientX - drag.x) / cv.clientWidth * span;
+});
+window.addEventListener("mouseup", e => {
+  if (drag && !drag.moved && S) {
+    const span = +$("span").value || Math.max(10, series.db.length / 100);
+    const r = cv.getBoundingClientRect(), t = viewEnd - span + (e.clientX - r.left) / r.width * span;
+    const w = S.windows.find(w => t >= w.start && t <= w.end);
+    if (w) play(w.start, w.end); else if (t >= S.win_start) play(S.win_start, S.win_start + S.win_len);
+  }
+  drag = null;
+});
+loadSources(); pollSeries(); draw();
+</script>
+</body></html>
