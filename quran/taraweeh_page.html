@@ -62,7 +62,10 @@ header { display: grid; gap: 10px; }
 .chip.letter { background: var(--sub-bg); color: var(--sub); }
 .chip.tashkeel { background: var(--tash-bg); color: var(--tash); }
 .chip.repeat { background: var(--rep-bg); color: var(--rep); }
-.chip.spacing { background: var(--accent-soft); color: var(--accent); }
+.chip.spacing, .chip.ok { background: var(--accent-soft); color: var(--accent); }
+.chip.cut { background: var(--accent-soft); color: var(--muted); }
+.w.cut { background: var(--accent-soft); color: var(--muted); }
+.clip.rep { border-inline-start: 3px solid var(--rep); }
 
 .ledger-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 table { border-collapse: collapse; width: 100%; min-width: 560px; }
@@ -129,21 +132,27 @@ details summary { cursor: pointer; color: var(--muted); }
       <li><b>Audio.</b> The Haram recording of the whole surah, original with its echo (no de-echo), 16 kHz mono.</li>
       <li><b>Cut into ayahs.</b> FastConformer-Quran aligns the full surah text against the recording in one pass. Each clip runs from the middle of the gap before an ayah to the middle of the gap after it. Ayahs longer than 28 s are split at their longest pause between words; here ayah 44 became 2 parts and ayah 50 became 3. This recording starts at حم with no bismillah.</li>
       <li><b>Streamed.</b> Each clip goes through the streaming model the way the app feeds it: 300 ms at a time, the text updating after every chunk. The final text is scored against the ayah's text.</li>
-      <li><b>Classified.</b> Every difference is one of the types below. An inserted phrase the ayah already contains counts as the imam repeating it, not as a model error.</li>
+      <li><b>Classified.</b> Every difference is one of the types below. When the model writes a phrase twice and the ayah's text has that phrase, the imam recited it twice and the model is right; those are listed apart and never count as errors. The same goes for a lone word fragment at the edge of a split ayah's part, which is the half of a word the split cut through.</li>
     </ol>
     <div class="legend">
       <span><span class="w sub">word</span> wrong letter</span>
       <span><span class="w tash">word</span> wrong tashkeel only</span>
       <span><span class="w del">word</span> missed</span>
       <span><span class="w ins">word</span> extra (model)</span>
-      <span><span class="w rep">word</span> imam repeat</span>
+      <span><span class="w rep">word</span> imam repeated it, model correct</span>
+      <span><span class="w cut">word</span> fragment of a word cut at a split, model correct</span>
     </div>
     <p>Click any word in a clip's expected text to play from there. The highlighted word follows the audio, using the alignment's word timings.</p>
   </section>
 
   <section class="how">
-    <h2>Every error</h2>
+    <h2>Every model error</h2>
     <div class="ledger-scroll"><table id="ledger"><thead><tr><th>Clip</th><th>Type</th><th>Expected → heard</th><th></th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section class="how">
+    <h2>Imam repeats the model got right</h2>
+    <div class="ledger-scroll"><table id="repeats"><thead><tr><th>Clip</th><th>Type</th><th>Recited again</th><th></th></tr></thead><tbody></tbody></table></div>
   </section>
 
   <section class="how">
@@ -156,8 +165,9 @@ details summary { cursor: pointer; color: var(--muted); }
     <div class="bar">
       <h2>All clips</h2>
       <div class="seg" role="group" aria-label="Filter clips">
-        <button type="button" id="f-err" aria-pressed="true">With errors</button>
-        <button type="button" id="f-all" aria-pressed="false">All 57</button>
+        <button type="button" id="f-err" aria-pressed="true">Model errors</button>
+        <button type="button" id="f-rep" aria-pressed="false">Imam repeats</button>
+        <button type="button" id="f-all" aria-pressed="false">All</button>
       </div>
     </div>
     <div class="clips" id="clips"></div>
@@ -172,11 +182,13 @@ const $ = (s, el = document) => el.querySelector(s);
 const pct = x => (x * 100).toFixed(2) + "%";
 const esc = s => s.replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 const label = r => r.ayah === 0 ? "Bismillah" : `Ayah ${r.ayah}${r.part ? ` · part ${r.part}` : ""}`;
-const clsOf = o => o.cls === "repeat" ? "rep" : o.cls === "tashkeel" ? "tash" : o.t;
-const kindName = o => o.cls === "repeat" ? "repeat" : o.t === "ins" ? "extra" : o.t === "del" ? "missed" : o.cls;
+const clsOf = o => o.cls === "repeat" ? "rep" : o.cls === "cut" ? "cut" : o.cls === "tashkeel" ? "tash" : o.t;
+const NOT_MODEL = new Set(["repeat", "cut"]);
+const isModel = o => o.t !== "eq" && !NOT_MODEL.has(o.cls);
+const kindName = o => o.cls === "repeat" ? "imam repeat" : o.cls === "cut" ? "split fragment" : o.t === "ins" ? "extra" : o.t === "del" ? "missed" : o.cls;
 
 // meta + stats
-const errClips = D.rows.filter(r => r.errors > 0);
+const errClips = D.rows.filter(r => r.errors > 0), repClips = D.rows.filter(r => r.repeats > 0);
 const durMin = D.rows.reduce((a, r) => a + r.dur, 0) / 60;
 $("#meta").innerHTML = [
   ["Checkpoint", "epoch 2, step 34,722"], ["Chunk", D.chunk_ms + " ms"], ["Clips", D.clips],
@@ -184,8 +196,8 @@ $("#meta").innerHTML = [
 const c = D.classes;
 $("#stats").innerHTML = [
   [pct(D.wer_model), "WER, model errors only", true], [pct(D.cer_model), "CER, model errors only", true],
-  [pct(D.wer), "WER, raw (imam repeats count as errors)"], [`${errClips.length} / ${D.clips}`, "clips with any difference"],
-  [c.letter || 0, "words with a wrong letter"], [c.repeat || 0, "words the imam repeated"]]
+  [`${errClips.length} / ${D.clips}`, "clips with a model error"], [c.letter || 0, "words with a wrong letter"],
+  [`${repClips.length}`, "clips where the imam repeated, transcribed right"], [pct(D.wer), "WER if repeats counted as errors"]]
   .map(([v, l, g]) => `<div class="stat"><span class="v${g ? " good" : ""}">${v}</span><span class="l">${l}</span></div>`).join("");
 
 // ref-word index for each op (where in the clip it happens) -> seek time
@@ -197,11 +209,12 @@ function opStarts(r) {
 const seekFor = (r, wi) => Math.max(0, (wi > 0 ? r.ends[wi - 1] : 0) - 0.4);
 
 // ledger
-const tb = $("#ledger tbody");
+const tb = $("#ledger tbody"), tr2 = $("#repeats tbody");
 D.rows.forEach((r, ri) => {
   const starts = opStarts(r);
   r.ops.forEach((o, k) => {
     if (o.t === "eq") return;
+    const tbody = isModel(o) ? tb : tr2;
     const tr = document.createElement("tr");
     const exp = o.r ? `<span class="w ${clsOf(o)}">${esc(o.r)}</span>` : "<span class=\"arrow\">—</span>";
     const got = o.h ? `<span class="w ${clsOf(o)}">${esc(o.h)}</span>` : "<span class=\"arrow\">—</span>";
@@ -209,7 +222,7 @@ D.rows.forEach((r, ri) => {
       <td class="ar">${exp}<span class="arrow">←</span>${got}</td>
       <td><button type="button" class="play" aria-label="Play ${label(r)} near this error">▶ ${seekFor(r, starts[k]).toFixed(1)}s</button></td>`;
     tr.querySelector("button").onclick = () => play(ri, seekFor(r, starts[k]));
-    tb.appendChild(tr);
+    tbody.appendChild(tr);
   });
 });
 
@@ -223,9 +236,10 @@ $("#pairs").innerHTML = D.pairs.length ? D.pairs.map(([p, n]) => {
 const box = $("#clips");
 D.rows.forEach((r, ri) => {
   const el = document.createElement("article");
-  el.className = "clip" + (r.errors ? " err" : "");
+  el.className = "clip" + (r.errors ? " err" : r.repeats ? " rep" : "");
   el.id = "clip-" + ri;
   el.dataset.err = r.errors ? "1" : "0";
+  el.dataset.rep = r.repeats ? "1" : "0";
   let wi = 0, refHtml = "";
   for (const o of r.ops) {
     if (o.t === "eq") { refHtml += `<span class="rw" data-i="${wi}">${esc(o.r)}</span> `; wi++; continue; }
@@ -241,7 +255,8 @@ D.rows.forEach((r, ri) => {
       <span class="id">${label(r)}</span>
       <span class="info">${r.dur.toFixed(1)} s · ${r.words} words · lag ${lag}</span>
       <span class="spacer"></span>
-      ${r.errors ? `<span class="chip letter">${r.errors} diff${r.errors > 1 ? "s" : ""}</span>` : ""}
+      ${r.repeats ? `<span class="chip repeat">imam repeat · model right</span>` : ""}
+      ${r.errors ? `<span class="chip letter">${r.errors} model error${r.errors > 1 ? "s" : ""}</span>` : `<span class="chip ok">model correct</span>`}
     </div>
     <div class="prog"><i></i></div>
     <div class="row"><span class="k">Expected</span><div class="ar-text">${refHtml}</div></div>
@@ -254,13 +269,15 @@ D.rows.forEach((r, ri) => {
   box.appendChild(el);
 });
 
-function filter(onlyErr) {
-  $("#f-err").setAttribute("aria-pressed", onlyErr); $("#f-all").setAttribute("aria-pressed", !onlyErr);
-  box.querySelectorAll(".clip").forEach(el => el.hidden = onlyErr && el.dataset.err === "0");
+function filter(mode) {
+  ["err", "rep", "all"].forEach(m => $("#f-" + m).setAttribute("aria-pressed", m === mode));
+  box.querySelectorAll(".clip").forEach(el => el.hidden = mode !== "all" && el.dataset[mode] === "0");
 }
-$("#f-err").onclick = () => filter(true);
-$("#f-all").onclick = () => filter(false);
-filter(true);
+$("#f-err").textContent = `Model errors (${errClips.length})`;
+$("#f-rep").textContent = `Imam repeats (${repClips.length})`;
+$("#f-all").textContent = `All (${D.clips})`;
+["err", "rep", "all"].forEach(m => $("#f-" + m).onclick = () => filter(m));
+filter("err");
 
 // audio: one player, clip audio decoded from base64 on first play
 const player = $("#player"), urls = {};
@@ -276,7 +293,7 @@ function urlFor(ri) {
 function play(ri, at, toggle) {
   if (toggle && cur === ri && !player.paused) { player.pause(); return; }
   const el = $("#clip-" + ri);
-  if (el.hidden) filter(false);
+  if (el.hidden) filter("all");
   if (cur !== ri) { player.src = urlFor(ri); cur = ri; }
   const go = () => { player.currentTime = at; player.play().catch(() => {}); };
   if (player.readyState >= 1) go(); else player.addEventListener("loadedmetadata", go, {once: true});
