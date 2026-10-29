@@ -224,7 +224,9 @@ function render(){
       const st=(state,label,prog,detail)=>`<div class="stp ${state}"><span class="ic">${state==="done"?"✓":""}</span><span class="nm">${label}</span><div class="bar${state==="running"&&prog==null?" ind":""}"><i style="width:${((prog??(state==="done"?1:0))*100).toFixed(1)}%"></i></div><span class="dt">${esc(detail)}</span></div>`;
       $("tara").innerHTML=st(ad?"done":"running","Cut 114 surahs into ayah clips",TW.aligned/TW.surahs,`${TW.aligned} / ${TW.surahs} surahs${TW.align_failed?` · ${TW.align_failed} failed`:""}${ad&&TW.clips?` · ${TW.clips.toLocaleString()} clips`:""}`)+
         st(ed?"done":ad?"running":"pending","Streaming eval",TW.clips?TW.eval_done/TW.clips:null,ad?`${TW.eval_done.toLocaleString()} / ${(TW.clips||0).toLocaleString()} clips · ${TW.shards} parallel${TW.eta_s!=null&&!ed?` · ~${hm(TW.eta_s)} left`:""}`:"waiting")+
-        st(TW.report?"done":ed?"running":"pending","Error analysis report",null,TW.report?"published":ed?"building":"waiting")}
+        st(TW.report?"done":ed?"running":"pending","Error analysis report",null,TW.report?"published":ed?"building":"waiting")+
+        (TW.live||[]).map(l=>st(l.phase==="failed"?"failed":"running",`· Surah ${l.surah}${l.audio_min!=null?` (${l.audio_min} min)`:""}`,l.progress,`${l.phase} · updated ${l.age_s}s ago`)).join("")+
+        (TW.streams||[]).map(x=>st(x.n>=x.of?"done":"running",`· Eval stream ${+x.k+1}`,x.n/x.of,`${x.n} / ${x.of} clips · now ${x.file} · ${x.age_s}s ago`)).join("")}
     if(s.markers&&s.markers.includes("FULL-DONE")&&F)$("subtitle").textContent="Option A full run · stopped after epoch 2 (best val WER 0.86%, unseen streaming 0.38%) · now: Taraweeh eval";
     $("newestName").textContent=s.log_name||"";setTerm($("newest"),s.log||[]);
     // logs

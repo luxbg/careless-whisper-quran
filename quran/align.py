@@ -83,6 +83,8 @@ def ctc_token_spans(logprobs: np.ndarray, token_ids: Sequence[int], blank_id: in
     skip_ok[2:] = (seq_arr[2:] != blank_id) & (seq_arr[2:] != seq_arr[:-2])
 
     for t in range(1, T):
+        if T > 20000 and t % (T // 10) == 0:
+            print(f"aligning {10 * t // T * 10}%", flush=True)  # long surahs: progress for the dashboard
         prev = alpha[t - 1]
         c1 = np.concatenate([[NEG_INF], prev[:-1]])
         c2 = np.concatenate([[NEG_INF, NEG_INF], np.where(skip_ok[2:], prev[:-2], NEG_INF)])

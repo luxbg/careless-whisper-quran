@@ -212,7 +212,39 @@ def taraweeh_info():
     clips = sum(1 for _ in open(o / "manifest.tsv")) - 1 if (o / "manifest.tsv").exists() else None
     t0 = stamp("eval start")
     eta = (time.time() - t0) / done * ((clips or total) - done) if t0 and done else None
-    return {"aligned": aligned, "surahs": 114, "align_failed": failed, "align_start": stamp("align start"),
+    # live detail: each surah being aligned (phase from its log) and each eval stream
+    live = []
+    for lf in sorted((RUNS.parent / "data/taraweeh-ayahs").glob("*.log")):
+        d = lf.with_suffix("")
+        if (d / "manifest.tsv").exists():
+            continue
+        txt = lf.read_text(errors="replace")
+        m = re.findall(r"listening (\d+)/(\d+)", txt)
+        a = re.search(r"(\d+) s audio, \d+ frames, (\d+) ayahs", txt)
+        g = re.findall(r"aligning (\d+)%", txt)
+        wavs = len(list(d.glob("*.wav"))) if d.exists() else 0
+        if "Traceback" in txt:
+            phase, prog = "failed", None
+        elif wavs:
+            phase, prog = f"writing clips {wavs}", None
+        elif "path score" in txt:
+            phase, prog = "cutting", None
+        elif a:
+            phase, prog = f"aligning {g[-1] if g else 0}%", (int(g[-1]) / 100 if g else 0.0)
+        elif m:
+            phase, prog = f"listening {m[-1][0]}/{m[-1][1]}", int(m[-1][0]) / int(m[-1][1])
+        else:
+            phase, prog = "listening", None
+        live.append({"surah": int(lf.stem), "phase": phase, "progress": prog,
+                     "audio_min": round(int(a.group(1)) / 60) if a else None,
+                     "age_s": round(time.time() - lf.stat().st_mtime)})
+    streams = []
+    for f in sorted(o.glob("eval-*.log")):
+        m = re.findall(r"^(\d+)/(\d+) (\S+)", f.read_text(errors="replace"), re.M)
+        if m:
+            streams.append({"k": f.stem[5:], "n": int(m[-1][0]), "of": int(m[-1][1]), "file": m[-1][2],
+                            "age_s": round(time.time() - f.stat().st_mtime)})
+    return {"live": live, "streams": streams, "aligned": aligned, "surahs": 114, "align_failed": failed, "align_start": stamp("align start"),
             "align_done": stamp("align done"), "clips": clips, "eval_done": done, "eval_start": t0, "eta_s": eta,
             "shards": len(list(o.glob("eval-*.log"))), "done": (o / "DONE").exists(),
             "report": (o / "REPORT-DONE").exists()}

@@ -38,6 +38,7 @@ def long_log_probs(al, x):
     """(T, V) log-probs for any length: 30 s chunks, each contributing its middle (edges have no context)."""
     n_frames = int(len(x) / SR / FRAME_S)
     out, t = None, 0.0
+    n_chunks = max(1, int(np.ceil((len(x) / SR - CHUNK_S) / HOP_S)) + 1)
     margin = (CHUNK_S - HOP_S) / 2
     while True:
         a = int(t * SR)
@@ -52,6 +53,9 @@ def long_log_probs(al, x):
         if last:
             return out[:f0 + len(lp)]
         t += HOP_S
+        k = int(t / HOP_S)
+        if k % 10 == 0:
+            print(f"listening {k}/{n_chunks}", flush=True)  # progress for the dashboard
 
 
 def split_long(words, spans, lo_s, hi_s):
@@ -89,6 +93,9 @@ def write_manifest(clips, surah, root, path):
         off[a] = o + n
         if a == 0 or (surah == 1 and a == 1):
             continue
+        if a not in ea:  # 5:31, 17:32, 39:56 are missing from the EveryAyah text
+            print(f"no EveryAyah text for {surah}:{a}, clip skipped", flush=True)
+            continue
         if surah != 1 and len(ea[a]) != len(texts_words(c, clips)):
             print(f"word count differs {surah}:{a}: simple {len(ea[a])} vs assimilated, ayah skipped", flush=True)
             continue
@@ -117,6 +124,7 @@ def main():
     ap.add_argument("--bismillah", choices=["auto", "yes", "no"], default="auto",
                     help="auto: yes if the first 20 s (greedy FastConformer) contain بسم")
     ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--device", default="cpu", help="cuda: FastConformer log-probs on the GPU (onnxruntime-gpu)")
     ap.add_argument("--no-review", action="store_true", help="skip the review mp3s (batch runs)")
     ap.add_argument("--clip-root", default=None, help="manifest.tsv paths: this dir instead of <out> (where the eval runs)")
     args = ap.parse_args()
@@ -125,7 +133,7 @@ def main():
 
     texts = _load()
     ayahs = [(a, texts[(args.surah, a)]) for a in range(1, 300) if (args.surah, a) in texts]
-    al = FastConformerAligner(Path(args.model), threads=args.threads)
+    al = FastConformerAligner(Path(args.model), device=args.device, threads=args.threads)
     x = load_audio(args.audio)
     bism = args.bismillah == "yes" or (args.bismillah == "auto" and "بسم" in bare(al.transcribe(x[:20 * SR])))
     if bism and args.surah not in (1, 9):  # not every recording has it (041 starts at حم)

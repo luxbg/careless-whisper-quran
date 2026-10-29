@@ -7,15 +7,16 @@ set -uo pipefail
 source "$(dirname "$0")/config.sh"
 cd "$ROOT"
 O=runs/taraweeh A=data/taraweeh-ayahs CK=runs/ep2-best-34722.ckpt
-SHARDS=${SHARDS:-6} PAR=${PAR:-24}
+SHARDS=${SHARDS:-6} PAR=${PAR:-16}
+export ALIGN_DEV=${ALIGN_DEV:-cuda}
 mkdir -p $O $A
 log() { echo "[$(date -u +%FT%TZ)] $*" | tee -a $O/run.log; }
 
-log "align start ($PAR surahs at a time, 4 threads each)"
+log "align start ($PAR surahs at a time, log-probs on ${ALIGN_DEV:-cuda})"
 ls -S data/taraweeh-1446/*.m4a | while read f; do  # biggest first, so al-Baqarah does not finish last
   n=$(basename $f .m4a)
   [ -f $A/$n/manifest.tsv ] || echo $f
-done | xargs -P $PAR -I{} bash -c 'f={}; n=$(basename $f .m4a); '"$PY"' -m quran.align_surah $f $((10#$n)) '"$A"'/$n --no-review --threads 4 > '"$A"'/$n.log 2>&1 && echo "aligned $n $(tail -2 '"$A"'/$n.log | head -1)" >> '"$O"'/run.log || echo "ALIGN FAILED $n" >> '"$O"'/run.log'
+done | xargs -P $PAR -I{} bash -c 'f={}; n=$(basename $f .m4a); '"$PY"' -m quran.align_surah $f $((10#$n)) '"$A"'/$n --no-review --threads 4 --device ${ALIGN_DEV:-cuda} > '"$A"'/$n.log 2>&1 && echo "aligned $n $(tail -2 '"$A"'/$n.log | head -1)" >> '"$O"'/run.log || echo "ALIGN FAILED $n" >> '"$O"'/run.log'
 head -1 $A/001/manifest.tsv > $O/manifest.tsv
 for m in $A/*/manifest.tsv; do tail -n +2 $m; done >> $O/manifest.tsv
 log "align done: $(ls $A/*/manifest.tsv | wc -l) surahs, $(($(wc -l < $O/manifest.tsv) - 1)) clips"

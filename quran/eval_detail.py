@@ -25,6 +25,10 @@ def main():
     args = ap.parse_args()
     model = load_trained(args.base, args.lora, args.device)
     df = pd.read_csv(args.tsv, sep="\t")
+    long_ = df[df.duration > 29.9]  # past the model's 30 s window (a few long ayahs plus their edge gaps)
+    if len(long_) and args.shard == 0:
+        print("skipped, over 30 s: " + " ".join(long_.file), flush=True)
+    df = df[df.duration <= 29.9]
     df = df.sort_values("duration", ascending=False).iloc[args.shard::args.shards]  # equal audio per shard
     # resume: clips already in --out are kept and skipped (it is rewritten every 50 clips)
     clips = json.loads(args.out.read_text())["clips"] if args.out.exists() else []
