@@ -211,7 +211,23 @@ def taraweeh_info():
             total += int(m[-1][1])
     clips = sum(1 for _ in open(o / "manifest.tsv")) - 1 if (o / "manifest.tsv").exists() else None
     t0 = stamp("eval start")
-    eta = (time.time() - t0) / done * ((clips or total) - done) if t0 and done else None
+    # ETA by audio, not clips: each shard runs its clips longest first (eval_detail), so clip counts mislead.
+    # The first ~6 min after "eval start" are the 6 model loads (CPU), not decoding.
+    eta = None
+    if t0 and done and (o / "manifest.tsv").exists():
+        dur = sorted((float(l.split("\t")[4]) for l in list(open(o / "manifest.tsv"))[1:]), reverse=True)
+        dur = [d for d in dur if d <= 29.9]
+        k = len(list(o.glob("eval-*.log"))) or 1
+        per = [dur[i::k] for i in range(k)]
+        ndone = {}
+        for f in o.glob("eval-*.log"):
+            m = re.findall(r"^(\d+)/", f.read_text(errors="replace"), re.M)
+            ndone[int(f.stem[5:])] = int(m[-1]) if m else 0
+        a_done = sum(sum(per[i][:n]) for i, n in ndone.items() if i < k)
+        a_all = sum(dur)
+        el = time.time() - t0 - 360
+        if el > 60 and a_done:
+            eta = el / a_done * (a_all - a_done)
     # live detail: each surah being aligned (phase from its log) and each eval stream
     live = []
     for lf in sorted((RUNS.parent / "data/taraweeh-ayahs").glob("*.log")):
