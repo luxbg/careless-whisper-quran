@@ -5,14 +5,15 @@
 #   seed-0 sample; the full test set is 1963 clips, ~10 h).
 # Two chains in parallel, niced: real 300 ms streaming, and whole-clip with the block mask (what training validation
 # measures). Both together take ~7 GB VRAM; check headroom first (training ~22 GB with SDPA).
-# Usage: [NU=150 NE=100] vast/eval_ckpt.sh <ckpt> <name>   (NU/NE = random sample sizes, 0 = baseline sets: all 577 / 300)     (tmux "evalck"; out runs/eval-<name>/)
+# OFFLINE=0: streaming chain only.
+# Usage: [NU=150 NE=100 OFFLINE=1] vast/eval_ckpt.sh <ckpt> <name>   (NU/NE = random sample sizes, 0 = baseline sets: all 577 / 300)     (tmux "evalck"; out runs/eval-<name>/)
 set -euo pipefail
 source "$(dirname "$0")/config.sh"
 cd "$ROOT"
 CK=$1 NAME=$2 O=runs/eval-$2
 if [ -z "${TMUX:-}" ]; then
   mkdir -p "$O"; ln -f "$CK" "$O/ckpt.ckpt"  # hard link: top-k rotation can't delete it mid-eval
-  tmux new-session -d -s evalck "NU=${NU:-150} NE=${NE:-100} nice -n 10 bash $0 $O/ckpt.ckpt $NAME 2>&1 | tee -a $O/run.log" 2>/dev/null || echo "already running"
+  tmux new-session -d -s evalck "NU=${NU:-150} NE=${NE:-100} OFFLINE=${OFFLINE:-1} nice -n 10 bash $0 $O/ckpt.ckpt $NAME 2>&1 | tee -a $O/run.log" 2>/dev/null || echo "already running"
   echo "eval in tmux 'evalck'; log $O/run.log"; exit 0
 fi
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
@@ -25,8 +26,9 @@ log "evals start"
 { $E "${S[@]}" --limit ${NU:-150} --tsv $U "${G[@]}" --out $O/stream300-unseen.json > $O/stream300-unseen.log 2>&1
   $E "${S[@]}" --limit $NE --tsv "$PREPARED_DIR/test.tsv" --group-by reciter --out $O/stream300-everyayah.json > $O/stream300-everyayah.log 2>&1; } &
 P1=$!
-{ $E --offline --limit ${NU:-150} --tsv $U "${G[@]}" --out $O/offline-unseen.json > $O/offline-unseen.log 2>&1
+P2=
+[ "${OFFLINE:-1}" = 0 ] || { $E --offline --limit ${NU:-150} --tsv $U "${G[@]}" --out $O/offline-unseen.json > $O/offline-unseen.log 2>&1
   $E --offline --limit $NE --tsv "$PREPARED_DIR/test.tsv" --group-by reciter --out $O/offline-everyayah.json > $O/offline-everyayah.log 2>&1; } &
-P2=$!
+[ "${OFFLINE:-1}" = 0 ] || P2=$!
 FAIL=0; for p in $P1 $P2; do wait $p || FAIL=1; done
 rm -f "$CK"; log "evals done (fail=$FAIL)"; touch $O/DONE
