@@ -99,6 +99,7 @@ footer{margin-top:24px;color:var(--muted);font-size:12px}
       <div class="card"><div class="k">GPU</div><div class="v" id="gpuU">–</div><div class="meter"><i id="gpuBar" style="width:0"></i></div><div class="sub" id="gpuM" style="margin-top:6px"></div></div>
       <div class="card"><div class="k">Box time · cost</div><div class="v" id="cost">–</div><div class="sub" id="rate"></div><div class="sub" id="credit"></div></div>
     </div>
+    <div id="taraWrap" hidden><h2>Taraweeh 1446 eval <span class="pill">epoch-2 checkpoint · 300 ms streaming · Haram recordings with echo · bismillah + muqatta'at left out</span></h2><div class="steps" id="tara"></div></div>
     <h2>Where we are</h2><div class="steps" id="steps"></div>
     <h2>Stage log</h2><div class="card stage" id="stages"><span class="sub">waiting…</span></div>
     <h2>Latest output <span class="pill" id="newestName"></span></h2><div class="term" id="newest" style="height:30vh"></div>
@@ -218,6 +219,13 @@ function render(){
     $("stages").innerHTML=(s.stages||[]).map((l,i,a)=>`<div class="${i===a.length-1?"good":"sub"}">${esc(l)}</div>`).join("")||'<span class="sub">waiting for the pilot to start…</span>';
     $("steps").innerHTML=(s.prep||[]).map(p=>{const ind=p.state==="running"&&p.progress==null;
       return `<div class="stp ${p.state}"><span class="ic">${p.state==="done"?"✓":""}</span><span class="nm">${p.label}</span><div class="bar${ind?" ind":""}"><i style="width:${((p.progress??0)*100).toFixed(1)}%"></i></div><span class="dt">${esc(p.detail||(p.state==="pending"?"waiting":p.state==="done"?"done":"running"))}${p.progress!=null&&p.state==="running"?` · ${Math.round(p.progress*100)}%`:""}</span></div>`}).join("");
+    const TW=s.taraweeh;$("taraWrap").hidden=!TW;
+    if(TW){const hm=x=>x==null?"":x>=3600?`${(x/3600).toFixed(1)} h`:`${Math.round(x/60)} min`,ad=TW.align_done!=null,ed=TW.done;
+      const st=(state,label,prog,detail)=>`<div class="stp ${state}"><span class="ic">${state==="done"?"✓":""}</span><span class="nm">${label}</span><div class="bar${state==="running"&&prog==null?" ind":""}"><i style="width:${((prog??(state==="done"?1:0))*100).toFixed(1)}%"></i></div><span class="dt">${esc(detail)}</span></div>`;
+      $("tara").innerHTML=st(ad?"done":"running","Cut 114 surahs into ayah clips",TW.aligned/TW.surahs,`${TW.aligned} / ${TW.surahs} surahs${TW.align_failed?` · ${TW.align_failed} failed`:""}${ad&&TW.clips?` · ${TW.clips.toLocaleString()} clips`:""}`)+
+        st(ed?"done":ad?"running":"pending","Streaming eval",TW.clips?TW.eval_done/TW.clips:null,ad?`${TW.eval_done.toLocaleString()} / ${(TW.clips||0).toLocaleString()} clips · ${TW.shards} parallel${TW.eta_s!=null&&!ed?` · ~${hm(TW.eta_s)} left`:""}`:"waiting")+
+        st(TW.report?"done":ed?"running":"pending","Error analysis report",null,TW.report?"published":ed?"building":"waiting")}
+    if(s.markers&&s.markers.includes("FULL-DONE")&&F)$("subtitle").textContent="Option A full run · stopped after epoch 2 (best val WER 0.86%, unseen streaming 0.38%) · now: Taraweeh eval";
     $("newestName").textContent=s.log_name||"";setTerm($("newest"),s.log||[]);
     // logs
     const names=Object.keys(s.logs||{}).sort((a,b)=>logRank(a).localeCompare(logRank(b)));if(!curLog||!names.includes(curLog))curLog=names[0];

@@ -181,6 +181,8 @@ def ckpt_evals():
             d = json.loads(f.read_text())
         except (ValueError, OSError):
             continue
+        if "results" not in d:  # eval_detail dumps (Taraweeh) have their own section
+            continue
         mode, _, dset = f.stem.partition("-")
         r = next(iter(d.get("results", {}).values()), {})
         sc = r.get("scoring", {})
@@ -189,6 +191,31 @@ def ckpt_evals():
                      "wer": rc.get("wer"), "cer": rc.get("cer"), "wer_raw": raw.get("wer"),
                      "errors": sc.get("word_errors"), "lag": (r.get("stable_lag_s") or {}).get("mean")})
     return rows
+
+
+def taraweeh_info():
+    """vast/taraweeh_all.sh: align 114 surahs into ayah clips, then the sharded 300 ms streaming eval."""
+    o = RUNS / "taraweeh"
+    if not (o / "run.log").exists():
+        return None
+    log = (o / "run.log").read_text(errors="replace")
+    aligned = len(list((RUNS.parent / "data/taraweeh-ayahs").glob("*/manifest.tsv")))
+    failed = len(re.findall(r"ALIGN FAILED", log))
+    stamp = lambda key: next((time.mktime(time.strptime(m, "%Y-%m-%dT%H:%M:%SZ")) - time.timezone
+                              for m in re.findall(r"\[(\S+)\] " + key, log)), None)
+    done = total = 0
+    for f in o.glob("eval-*.log"):
+        m = re.findall(r"^(\d+)/(\d+) ", f.read_text(errors="replace"), re.M)
+        if m:
+            done += int(m[-1][0])
+            total += int(m[-1][1])
+    clips = sum(1 for _ in open(o / "manifest.tsv")) - 1 if (o / "manifest.tsv").exists() else None
+    t0 = stamp("eval start")
+    eta = (time.time() - t0) / done * ((clips or total) - done) if t0 and done else None
+    return {"aligned": aligned, "surahs": 114, "align_failed": failed, "align_start": stamp("align start"),
+            "align_done": stamp("align done"), "clips": clips, "eval_done": done, "eval_start": t0, "eta_s": eta,
+            "shards": len(list(o.glob("eval-*.log"))), "done": (o / "DONE").exists(),
+            "report": (o / "REPORT-DONE").exists()}
 
 
 def all_logs(n=80):
@@ -291,7 +318,7 @@ def main():
     print(json.dumps({"time": time.time(), "gpu": gpu, "runs": runs, "hf_sync": sync[0] if sync else None,
                       "markers": [p.name for p in RUNS.glob("*-DONE")],
                       "stages": stages[-8:], "max_steps": max_steps, "train": train_info(),
-                      "sys": system(), "logs": all_logs(), "prep": prep_info(stages), "full": {"val": full_val()} if FULL else None, "evals": ckpt_evals(),
+                      "sys": system(), "logs": all_logs(), "prep": prep_info(stages), "full": {"val": full_val()} if FULL else None, "evals": ckpt_evals(), "taraweeh": taraweeh_info(),
                       "log_name": newest.name if newest else None, "log": (clean_tail(newest) if newest else []) + data_sizes()}, ensure_ascii=False))
 
 

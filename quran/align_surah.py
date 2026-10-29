@@ -9,7 +9,7 @@ the gap before its first word to the middle of the gap after its last word. Ayah
 their longest word gap until every part fits. score = mean path log-prob over the clip's frames: low = the audio
 does not match the text well (an imam slip, a repeat, a long sustained madd) -> listen to those first.
 
-Writes NNN_AAA[_p].wav + .wrd (word ends), clips.tsv (file, surah, ayah, part, start_s, end_s, dur_s, score, text), review.mp3
+Writes NNN_AAA[_p].wav + .wrd (word ends), manifest.tsv (eval input, EveryAyah spelling, no bismillah), clips.tsv (file, surah, ayah, part, start_s, end_s, dur_s, score, text), review.mp3
 (every clip in order, a beep between) and review_low.mp3 (the 10 lowest-scoring clips).
 """
 import argparse
@@ -69,6 +69,40 @@ def split_long(words, spans, lo_s, hi_s):
     return left + [(a + k + 1, b + k + 1) for a, b in right]
 
 
+def everyayah_words(surah):
+    """{ayah: words} in Tanzil "simple" (EveryAyah), the spelling the streaming model was trained on. Same word
+    count as the assimilated text (checked per ayah below)."""
+    out = {}
+    for line in (ROOT / "quran/assets/quran-simple-everyayah.txt").read_text(encoding="utf-8").splitlines():
+        if line.startswith(f"{surah}|"):
+            _, a, t = line.split("|", 2)
+            out[int(a)] = t.split()
+    return out
+
+
+def write_manifest(clips, surah, root, path):
+    """eval_streaming/eval_detail manifest. The bismillah (ayah 0, and 1:1) is left out of the eval."""
+    ea, off, rows = everyayah_words(surah), {}, ["wav_path\ttg_path\traw_text\treciter\tduration\tayah\tpart\tfile\tscore"]
+    for c in clips:
+        a, n = c["ayah"], len(c["text"].split())
+        o = off.get(a, 0)
+        off[a] = o + n
+        if a == 0 or (surah == 1 and a == 1):
+            continue
+        if surah != 1 and len(ea[a]) != len(texts_words(c, clips)):
+            print(f"word count differs {surah}:{a}: simple {len(ea[a])} vs assimilated, ayah skipped", flush=True)
+            continue
+        ref = " ".join(ea[a][o:o + n])
+        stem = c["file"][:-4]
+        rows.append(f"{root}/{c['file']}\t{root}/{stem}.wrd\t{ref}\ttaraweeh-1446\t{c['end'] - c['start']:.2f}\t{a}\t"
+                    f"{c['part']}\t{c['file']}\t{c['score']:.3f}")
+    path.write_text("\n".join(rows) + "\n")
+
+
+def texts_words(c, clips):
+    return [w for d in clips if d["ayah"] == c["ayah"] for w in d["text"].split()]
+
+
 def mp3(x, path):
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-",
                     "-b:a", "96k", str(path)], input=x.astype(np.float32).tobytes(), check=True)
@@ -82,13 +116,16 @@ def main():
     ap.add_argument("--model", default=str(ROOT / "hf_work/fc/extras/fastconformer-quran-onnx"))
     ap.add_argument("--bismillah", choices=["auto", "yes", "no"], default="auto",
                     help="auto: yes if the first 20 s (greedy FastConformer) contain بسم")
+    ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--no-review", action="store_true", help="skip the review mp3s (batch runs)")
+    ap.add_argument("--clip-root", default=None, help="manifest.tsv paths: this dir instead of <out> (where the eval runs)")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
     texts = _load()
     ayahs = [(a, texts[(args.surah, a)]) for a in range(1, 300) if (args.surah, a) in texts]
-    al = FastConformerAligner(Path(args.model), threads=8)
+    al = FastConformerAligner(Path(args.model), threads=args.threads)
     x = load_audio(args.audio)
     bism = args.bismillah == "yes" or (args.bismillah == "auto" and "بسم" in bare(al.transcribe(x[:20 * SR])))
     if bism and args.surah not in (1, 9):  # not every recording has it (041 starts at حم)
@@ -146,9 +183,11 @@ def main():
     gap = np.zeros(int(0.3 * SR))
     seq = lambda cs: np.concatenate([np.concatenate([x[int(c["start"] * SR):int(c["end"] * SR)], gap, beep, gap])
                                      for c in cs])
-    mp3(seq(clips), out / "review.mp3")
     low = sorted(clips, key=lambda c: c["score"])[:10]
-    mp3(seq(low), out / "review_low.mp3")
+    if not args.no_review:
+        mp3(seq(clips), out / "review.mp3")
+        mp3(seq(low), out / "review_low.mp3")
+    write_manifest(clips, args.surah, Path(args.clip_root or out.resolve()), out / "manifest.tsv")
     long_ = [c for c in clips if c["end"] - c["start"] > 30]
     print(f"{len(clips)} clips, max {max(c['end'] - c['start'] for c in clips):.1f} s, {len(long_)} over 30 s")
     print("lowest scores: " + ", ".join(f"{c['file']} {c['score']:.2f}" for c in low))
