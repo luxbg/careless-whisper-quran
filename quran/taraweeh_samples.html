@@ -1,0 +1,242 @@
+<title>Taraweeh 1446 Error Samples</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* layout: one reading column. Summary, then one section per error pattern: the pattern's label and count, then
+   its example clips (audio that starts just before the error, expected text with the error marked, what was heard) */
+:root {
+  --bg: #f3f4f2; --panel: #fbfbfa; --ink: #1d2422; --muted: #5d6763; --line: #d9ddda;
+  --accent: #0f6b5c; --accent-soft: #dcebe7;
+  --sub: #a85d00; --sub-bg: #fbecd5; --del: #b3261e; --del-bg: #f8dedb; --ins: #1f5fa8; --ins-bg: #dde8f6;
+  --rep: #6b5aa6; --rep-bg: #e8e4f4; --tash: #8a6d00; --tash-bg: #f6efc9; --now: #fff3a6;
+  --quran: "Amiri Quran", "Amiri", "Noto Naskh Arabic", "Geeza Pro", serif;
+  --ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121615; --panel: #1a1f1e; --ink: #e6ebe9; --muted: #9aa5a1; --line: #2c3432;
+  --accent: #5cc4ae; --accent-soft: #1d3530;
+  --sub: #f0b35c; --sub-bg: #3a2c16; --del: #f08a82; --del-bg: #3d1f1d; --ins: #8ab8f0; --ins-bg: #1b2b40;
+  --rep: #b4a6ec; --rep-bg: #2a2540; --tash: #e6cf6a; --tash-bg: #36301a; --now: #4a4416; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121615; --panel: #1a1f1e; --ink: #e6ebe9; --muted: #9aa5a1; --line: #2c3432;
+  --accent: #5cc4ae; --accent-soft: #1d3530;
+  --sub: #f0b35c; --sub-bg: #3a2c16; --del: #f08a82; --del-bg: #3d1f1d; --ins: #8ab8f0; --ins-bg: #1b2b40;
+  --rep: #b4a6ec; --rep-bg: #2a2540; --tash: #e6cf6a; --tash-bg: #36301a; --now: #4a4416; color-scheme: dark }
+
+body { background: var(--bg); color: var(--ink); font: 15px/1.55 var(--ui); }
+.wrap { max-width: 980px; margin: 0 auto; padding-block: 28px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 28px; }
+h1, h2, h3 { text-wrap: balance; margin: 0; }
+h1 { font-size: 1.6rem; font-weight: 600; letter-spacing: -0.01em; }
+h2 { font-size: 1.1rem; font-weight: 600; }
+h3 { font-size: 1rem; font-weight: 600; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+h3 .ar { font-family: var(--quran); font-size: 1.5rem; font-weight: 400; line-height: 1.4; }
+h3 .n { font-family: var(--mono); font-size: .82rem; color: var(--muted); font-weight: 400; }
+.eyebrow { font-size: .72rem; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); font-weight: 500; }
+header { display: grid; gap: 10px; }
+.note { font-size: .88rem; color: var(--muted); max-width: 74ch; margin: 0; }
+.warn { background: var(--sub-bg); color: var(--ink); border-radius: 8px; padding: 10px 14px; font-size: .9rem; max-width: 74ch; }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px; background: var(--line);
+  border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.stat { background: var(--panel); padding: 14px 16px; display: grid; gap: 2px; align-content: start; }
+.stat .v { font-family: var(--mono); font-size: 1.4rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+.stat .v.good { color: var(--accent); }
+.stat .l { font-size: .8rem; color: var(--muted); }
+
+nav { display: flex; flex-wrap: wrap; gap: 8px; }
+nav a { color: var(--accent); text-decoration: none; border: 1px solid var(--line); background: var(--panel); border-radius: 99px; padding: 4px 12px; font-size: .85rem; }
+nav a:hover { background: var(--accent-soft); }
+
+section.sec { display: grid; gap: 14px; scroll-margin-top: 12px; }
+.pattern { display: grid; gap: 8px; }
+.clip { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 8px; }
+.clip-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.clip-head .id { font-family: var(--mono); font-size: .82rem; }
+.clip-head .info { font-size: .8rem; color: var(--muted); font-family: var(--mono); }
+.spacer { flex: 1; }
+button { font: 500 .82rem var(--ui); cursor: pointer; }
+.play { border: 1px solid var(--accent); background: transparent; color: var(--accent); border-radius: 99px; height: 30px; padding: 0 12px;
+  display: inline-flex; align-items: center; gap: 6px; }
+.play:hover { background: var(--accent-soft); }
+.play.on { background: var(--accent); color: var(--bg); }
+.ghost { border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 99px; height: 28px; padding: 0 10px; }
+.ghost.on { border-color: var(--del); color: var(--del); background: var(--del-bg); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.prog { height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.prog i { display: block; height: 100%; width: 0; background: var(--accent); }
+.row { display: grid; grid-template-columns: 74px 1fr; gap: 10px; align-items: baseline; min-width: 0; }
+.row .k { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.ar-text { font-family: var(--quran); font-size: 1.4rem; direction: rtl; line-height: 2.1; min-width: 0; overflow-wrap: anywhere; }
+.ar-text .rw { cursor: pointer; border-radius: 4px; }
+.ar-text .rw.now { background: var(--now); }
+.heard { color: var(--muted); }
+.w { border-radius: 4px; padding: 0 3px; }
+.w.sub { background: var(--sub-bg); color: var(--sub); }
+.w.tash { background: var(--tash-bg); color: var(--tash); }
+.w.del { background: var(--del-bg); color: var(--del); text-decoration: line-through; }
+.w.ins { background: var(--ins-bg); color: var(--ins); }
+.w.off { background: var(--rep-bg); color: var(--rep); }
+.w.focus { outline: 2px solid currentColor; outline-offset: 1px; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: .85rem; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+.excl { position: sticky; bottom: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px;
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: env(safe-area-inset-bottom, 0px); }
+.excl code { font-family: var(--mono); font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; min-width: 0; flex: 1; }
+@media (max-width: 520px) { .row { grid-template-columns: 1fr; gap: 0; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Masjid al-Haram Taraweeh 1446 · streaming model, epoch 2 · 300 ms chunks</div>
+    <h1>Error samples</h1>
+    <div class="warn" id="partial"></div>
+  </header>
+
+  <section class="stats" id="stats" aria-label="Summary"></section>
+
+  <section class="sec">
+    <p class="note">Every example plays from just before its error. The error is outlined in the expected text; click any word to play from there. Left out of the counts: the muqatta'at at a surah's opening (الم, حم, طه ...), the bismillah, the imam going back over a phrase (the model wrote it twice, correctly), and words of the next or previous ayah that fell inside a cut.</p>
+    <div class="legend">
+      <span><span class="w sub">word</span> wrong letter</span>
+      <span><span class="w tash">word</span> wrong tashkeel only</span>
+      <span><span class="w del">word</span> missed</span>
+      <span><span class="w ins">word</span> extra</span>
+      <span><span class="w off">word</span> not counted (repeat, bismillah, next ayah)</span>
+    </div>
+    <p class="note">If an example is not really a model error (a bad cut, an imam slip), press <b>Not a model error</b>. The ids collect in the bar at the bottom; copy them to me and they will be left out of the final report.</p>
+    <nav id="nav"></nav>
+  </section>
+
+  <div id="sections"></div>
+
+  <div class="excl" id="exclBar">
+    <b>Not model errors:</b> <code id="exclList">none marked</code>
+    <button type="button" class="ghost" id="copyExcl">Copy ids</button>
+    <button type="button" class="ghost" id="clearExcl">Clear</button>
+  </div>
+</div>
+
+<audio id="player" preload="none"></audio>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+const D = JSON.parse(document.getElementById("data").textContent);
+const $ = (s, el = document) => el.querySelector(s);
+const pct = x => (x * 100).toFixed(2) + "%";
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const M = D.meta;
+const label = c => `${c.surah}:${c.ayah}${c.part ? ` part ${c.part}` : ""}`;
+const OFF = new Set(["repeat", "cut", "boundary", "bismillah"]);
+const clsOf = o => OFF.has(o.cls) ? "off" : o.cls === "tashkeel" ? "tash" : o.t;
+
+$("#partial").textContent = `Interim: ${M.clips.toLocaleString()} of 6,797 clips scored so far, the longest ones first (each eval stream runs longest clips first). The final report replaces this when the run finishes.`;
+const cl = M.classes;
+$("#stats").innerHTML = [
+  [pct(M.wer), "WER, model errors only", true], [pct(M.cer), "CER, model errors only", true],
+  [M.words.toLocaleString(), "words scored"], [(cl.letter || 0), "wrong-letter words"],
+  [(cl.tashkeel || 0), "tashkeel-only words"], [`${cl.del || 0} / ${cl.ins || 0}`, "missed / extra words"],
+  [M.restart_words.toLocaleString(), "imam-repeat words left out"], [pct(M.wer_raw), "WER before leaving repeats out"]]
+  .map(([v, l, g]) => `<div class="stat"><span class="v${g ? " good" : ""}">${v}</span><span class="l">${l}</span></div>`).join("");
+
+// exclusions, kept per viewer
+let excl = new Set();
+try { excl = new Set(JSON.parse(localStorage.getItem("tara-excl") || "[]")); } catch (e) {}
+function saveExcl() {
+  try { localStorage.setItem("tara-excl", JSON.stringify([...excl])); } catch (e) {}
+  $("#exclList").textContent = excl.size ? [...excl].join(" ") : "none marked";
+  document.querySelectorAll("[data-excl]").forEach(b => {
+    const on = excl.has(b.dataset.excl); b.classList.toggle("on", on); b.textContent = on ? "Marked: not a model error" : "Not a model error";
+  });
+}
+$("#copyExcl").onclick = () => {
+  const t = [...excl].join("\n");
+  navigator.clipboard.writeText(t).then(() => { $("#copyExcl").textContent = "Copied"; setTimeout(() => $("#copyExcl").textContent = "Copy ids", 1500); })
+    .catch(() => { const r = document.createRange(); r.selectNodeContents($("#exclList")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); });
+};
+$("#clearExcl").onclick = () => { excl.clear(); saveExcl(); };
+
+const seekFor = (c, wi) => Math.max(0, (wi > 0 ? c.ends[Math.min(wi, c.ends.length) - 1] : 0) - 0.6);
+let uid = 0;
+function card(errId, clipFile) {
+  const c = D.clips[clipFile || errId.split("#")[0]];
+  if (!c) return "";
+  const e = D.errors[errId], id = "c" + (uid++);
+  const focus = e ? c.ops.findIndex(o => o.t === e.t && o.r === e.r && o.h === e.h && o.i0 === e.i0) : -1;
+  let wi = 0, html = "";
+  c.ops.forEach((o, k) => {
+    const f = k === focus ? " focus" : "";
+    if (o.t === "eq") { o.r.split(" ").forEach(w => { html += `<span class="rw" data-i="${wi++}">${esc(w)}</span> `; }); return; }
+    if (o.t === "ins") { html += `<span class="w ${clsOf(o)}${f}" title="${esc(o.cls)}">+ ${esc(o.h)}</span> `; return; }
+    const tip = o.t === "sub" ? `heard: ${o.h}` : "missed";
+    o.r.split(" ").forEach(w => { html += `<span class="rw w ${clsOf(o)}${f}" data-i="${wi++}" title="${esc(tip)}">${esc(w)}</span> `; });
+  });
+  const at = e ? seekFor(c, e.i0) : 0;
+  return `<article class="clip" id="${id}" data-file="${c.file}" data-at="${at}">
+    <div class="clip-head">
+      <button type="button" class="play" aria-label="Play ${label(c)} near the error">▶ ${at > 0 ? at.toFixed(1) + " s" : "play"}</button>
+      <span class="id">${label(c)}</span><span class="info">${c.dur.toFixed(1)} s · ${esc(errId)}</span>
+      <span class="spacer"></span>
+      ${e && e.counted ? `<button type="button" class="ghost" data-excl="${esc(errId)}">Not a model error</button>` : ""}
+    </div>
+    <div class="prog"><i></i></div>
+    <div class="row"><span class="k">Expected</span><div class="ar-text">${html}</div></div>
+    <div class="row"><span class="k">Heard</span><div class="ar-text heard">${esc(c.hyp) || "—"}</div></div>
+  </article>`;
+}
+
+const host = $("#sections");
+$("#nav").innerHTML = D.sections.filter(s => s.items.length).map(s => `<a href="#${s.key}">${esc(s.title)}</a>`).join("");
+D.sections.forEach(s => {
+  if (!s.items.length) return;
+  const sec = document.createElement("section");
+  sec.className = "sec"; sec.id = s.key;
+  sec.innerHTML = `<h2>${esc(s.title)}</h2><p class="note">${esc(s.note)}</p>` + s.items.map(it =>
+    `<div class="pattern"><h3><span class="ar">${esc(it.label)}</span>${it.n > 1 ? `<span class="n">×${it.n}</span>` : ""}</h3>${
+      it.ids.map(i => card(i, it.clip)).join("")}</div>`).join("");
+  host.appendChild(sec);
+});
+document.querySelectorAll("[data-excl]").forEach(b => b.onclick = () => {
+  const i = b.dataset.excl; excl.has(i) ? excl.delete(i) : excl.add(i); saveExcl();
+});
+saveExcl();
+
+// audio: one player; clip audio decoded from base64 on first play
+const player = $("#player"), urls = {};
+let curEl = null;
+function urlFor(f) {
+  if (!urls[f]) {
+    const bin = atob(D.clips[f].audio), buf = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    urls[f] = URL.createObjectURL(new Blob([buf], {type: "audio/mpeg"}));
+  }
+  return urls[f];
+}
+function play(el, at) {
+  const f = el.dataset.file;
+  if (curEl === el && !player.paused && at == null) { player.pause(); return; }
+  const go = () => { player.currentTime = at ?? +el.dataset.at; player.play().catch(() => {}); };
+  if (!curEl || curEl.dataset.file !== f) { player.src = urlFor(f); player.addEventListener("loadedmetadata", go, {once: true}); }
+  else go();
+  curEl = el;
+}
+document.querySelectorAll(".clip").forEach(el => {
+  $(".play", el).onclick = () => play(el);
+  const c = D.clips[el.dataset.file];
+  el.querySelectorAll(".rw").forEach(w => w.onclick = () => play(el, seekFor(c, +w.dataset.i)));
+});
+function paint() {
+  document.querySelectorAll(".play.on").forEach(b => b.classList.remove("on"));
+  document.querySelectorAll(".rw.now").forEach(w => w.classList.remove("now"));
+  if (!curEl) return;
+  const c = D.clips[curEl.dataset.file], t = player.currentTime;
+  if (!player.paused) $(".play", curEl).classList.add("on");
+  $(".prog i", curEl).style.width = (100 * t / c.dur) + "%";
+  if (!player.paused) { const w = curEl.querySelector(`.rw[data-i="${c.ends.findIndex(e => e >= t)}"]`); if (w) w.classList.add("now"); }
+}
+["timeupdate", "play", "pause", "ended"].forEach(e => player.addEventListener(e, paint));
+</script>

@@ -165,7 +165,7 @@ def main():
             raw_err += w
             if cls in NOT_MODEL:
                 errs.append(dict(id=f"{c['file']}#{n}", file=c["file"], surah=c["surah"], ayah=c["ayah"], t=t,
-                                 cls=cls, r=" ".join(r), h=" ".join(h), counted=False))
+                                 cls=cls, r=" ".join(r), h=" ".join(h), i0=i0, counted=False))
                 n += 1
                 continue
             id_ = f"{c['file']}#{n}"
@@ -176,7 +176,7 @@ def main():
             where = "first" if i0 == 0 else "last" if i0 + max(1, len(r)) >= nref else "middle"
             pos[where] += w
             e = dict(id=id_, file=c["file"], surah=c["surah"], ayah=c["ayah"], part=c["part"], t=t, cls=cls,
-                     r=" ".join(r), h=" ".join(h), words=w, where=where, align_score=scores.get(c["file"]), counted=True)
+                     r=" ".join(r), h=" ".join(h), i0=i0, words=w, where=where, align_score=scores.get(c["file"]), counted=True)
             if cls == "tashkeel" and len(r) == len(h) == 1:
                 d = diac_diff(r[0], h[0])
                 if d:
