@@ -60,9 +60,10 @@ def fbank_features(audio: np.ndarray) -> np.ndarray:
     return feats.T.astype(np.float32)
 
 
-def ctc_token_spans(logprobs: np.ndarray, token_ids: Sequence[int], blank_id: int = BLANK_ID):
+def ctc_token_spans(logprobs: np.ndarray, token_ids: Sequence[int], blank_id: int = BLANK_ID, frame_scores=False):
     """Viterbi forced alignment. Returns (spans, score): spans[i] = (first, last+1)
-    frame where token i is emitted (non-blank), score = mean log-prob along the path."""
+    frame where token i is emitted (non-blank), score = mean log-prob along the path.
+    frame_scores=True: also returns the path's log-prob at every frame (for per-ayah scores)."""
     T = logprobs.shape[0]
     seq = [blank_id]
     for t in token_ids:
@@ -109,6 +110,8 @@ def ctc_token_spans(logprobs: np.ndarray, token_ids: Sequence[int], blank_id: in
             spans[k][1] = t + 1
     if any(sp is None for sp in spans):
         raise ValueError("a token got no frame")
+    if frame_scores:
+        return [tuple(sp) for sp in spans], float(score), emit[np.arange(T), np.asarray(path)]
     return [tuple(sp) for sp in spans], float(score)
 
 
