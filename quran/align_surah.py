@@ -9,7 +9,7 @@ the gap before its first word to the middle of the gap after its last word. Ayah
 their longest word gap until every part fits. score = mean path log-prob over the clip's frames: low = the audio
 does not match the text well (an imam slip, a repeat, a long sustained madd) -> listen to those first.
 
-Writes NNN_AAA[_p].wav, clips.tsv (file, surah, ayah, part, start_s, end_s, dur_s, score, text), review.mp3
+Writes NNN_AAA[_p].wav + .wrd (word ends), clips.tsv (file, surah, ayah, part, start_s, end_s, dur_s, score, text), review.mp3
 (every clip in order, a beep between) and review_low.mp3 (the 10 lowest-scoring clips).
 """
 import argparse
@@ -134,6 +134,9 @@ def main():
         c["text"] = " ".join(words[c["w0"]:c["w1"] + 1])
         c["file"] = f"{args.surah:03d}_{c['ayah']:03d}" + (f"_{c['part']}" if c["part"] else "") + ".wav"
         sf.write(out / c["file"], x[int(c["start"] * SR):int(c["end"] * SR)], SR)
+        # word ends in clip samples, the .wrd format eval_streaming reads for lag
+        (out / c["file"]).with_suffix(".wrd").write_text("".join(
+            f"{words[k]}\t{int((wspan[k][1] - c['start']) * SR)}\n" for k in range(c["w0"], c["w1"] + 1)))
 
     rows = ["file\tsurah\tayah\tpart\tstart_s\tend_s\tdur_s\tscore\ttext"]
     rows += [f"{c['file']}\t{args.surah}\t{c['ayah']}\t{c['part']}\t{c['start']:.2f}\t{c['end']:.2f}\t"
