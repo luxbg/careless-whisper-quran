@@ -107,10 +107,10 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
       <span><span class="w tash">word</span> wrong tashkeel only</span>
       <span><span class="w del">word</span> missed</span>
       <span><span class="w ins">word</span> extra</span>
-      <span><span class="w off">word</span> not counted (repeat, bismillah, next ayah)</span>
+      <span><span class="w off">word</span> not counted (repeat, bismillah, next ayah), shown only inside an example</span>
     </div>
     <p class="note">If an example is not really a model error (a bad cut, an imam slip), press <b>Not a model error</b>. The ids collect in the bar at the bottom; copy them to me and they will be left out of the final report.</p>
-    <nav id="nav"></nav>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><nav id="nav"></nav><span class="spacer"></span><button type="button" class="ghost" id="showOff" aria-pressed="false">Show left-out cases</button></div>
   </section>
 
   <div id="sections"></div>
@@ -189,12 +189,19 @@ function card(errId, clipFile) {
   </article>`;
 }
 
+let showOff = false;
+function applyFilter() {  // default: model errors only; the left-out cases (repeats, bismillah, next ayah) on demand
+  document.querySelectorAll("[data-off]").forEach(el => el.hidden = !showOff);
+  $("#showOff").setAttribute("aria-pressed", showOff);
+  $("#showOff").textContent = showOff ? "Model errors only" : "Show left-out cases";
+}
 const host = $("#sections");
-$("#nav").innerHTML = D.sections.filter(s => s.items.length).map(s => `<a href="#${s.key}">${esc(s.title)}</a>`).join("");
+$("#nav").innerHTML = D.sections.filter(s => s.items.length).map(s => `<a href="#${s.key}"${s.key === "excluded" ? ' data-off="1"' : ""}>${esc(s.title)}</a>`).join("");
 D.sections.forEach(s => {
   if (!s.items.length) return;
   const sec = document.createElement("section");
   sec.className = "sec"; sec.id = s.key;
+  if (s.key === "excluded") sec.dataset.off = "1";
   sec.innerHTML = `<h2>${esc(s.title)}</h2><p class="note">${esc(s.note)}</p>` + s.items.map(it =>
     `<div class="pattern"><h3><span class="ar">${esc(it.label)}</span>${it.n > 1 ? `<span class="n">×${it.n}</span>` : ""}</h3>${
       it.ids.map(i => card(i, it.clip)).join("")}</div>`).join("");
@@ -204,6 +211,8 @@ document.querySelectorAll("[data-excl]").forEach(b => b.onclick = () => {
   const i = b.dataset.excl; excl.has(i) ? excl.delete(i) : excl.add(i); saveExcl();
 });
 saveExcl();
+$("#showOff").onclick = () => { showOff = !showOff; applyFilter(); };
+applyFilter();
 
 // audio: one player; clip audio decoded from base64 on first play
 const player = $("#player"), urls = {};
