@@ -252,7 +252,7 @@ def taraweeh_info():
 
 def all_logs(n=80):
     noise = {"gpu.log", "hf_sync.log", "hf_sync_full.log"}  # raw feeds: the System tab shows them better
-    files = [*RUNS.glob("*.log"), *RUNS.glob("eval-*/*.log")]  # eval_ckpt.sh writes runs/eval-<name>/*.log
+    files = [*RUNS.glob("*.log"), *RUNS.glob("eval-*/*.log"), *RUNS.glob("taraweeh/*.log")]  # eval_ckpt.sh: runs/eval-<name>/, taraweeh_all.sh: runs/taraweeh/
     if FULL:  # hide the pilot's and older runs' logs (e.g. train.log) once they have been quiet for 12 h
         files = [p for p in files if time.time() - p.stat().st_mtime < 12 * 3600]
     return {str(p.relative_to(RUNS)): clean_tail(p, n) for p in sorted(files, key=lambda p: -p.stat().st_mtime) if p.name not in noise}
