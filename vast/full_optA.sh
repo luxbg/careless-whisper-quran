@@ -88,11 +88,12 @@ fi
 if [ "$MODE" = bench ]; then
   [ -f runs/FULLPREP-DONE ] || { log "data not ready"; exit 1; }
   export PREPARED_DIR=$FULL_EA PREPARED_MUAALEM_DIR=$FULL_MUA
-  without_grad_ckpt
-  "$PY" training_code/train.py "${TRAIN_ARGS[@]}" "${FLAGS[@]}" --out_dir "$ROOT/runs-bench" --benchmark 60 2>&1 | grep -E "^BENCHMARK|Error|error"
-  "$PY" training_code/train.py "${ARGS[@]}" "${FLAGS[@]}" --out_dir "$ROOT/runs-bench" --benchmark 60 2>&1 | grep -E "^BENCHMARK|Error|error"
+  for g in 1 5 10; do
+    log "slice_group $g"
+    "$PY" training_code/train.py "${TRAIN_ARGS[@]}" "${FLAGS[@]}" --slice_group "$g" --out_dir "$ROOT/runs-bench" --benchmark 60 2>&1 | grep -E "^BENCHMARK|Error|error" || true
+  done
   rm -rf "$ROOT/runs-bench"
-  log "bench done: first line with grad checkpointing, second without"
+  log "bench done"
   exit 0
 fi
 
