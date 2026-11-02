@@ -5,24 +5,91 @@
 #                             pilot is untouched. CPU only (FastConformer on 48 workers); safe next to GPU training.
 #   vast/full_optA.sh train   LoRA r128 + MLP 128, distillation, base-model optimizer settings, up to 3 epochs with early
 #                             stop on val WER (EveryAyah + Muaalem validation), resumes from last.ckpt after a crash.
-# Each runs in its own tmux session (fullprep / full); logs in runs/, synced to HF results/optA-full/ (+ checkpoints
+#   Epoch 3 on a new box (hf logged in; push with NO_FC=1, then NO_FC=1 setup.sh: alignment is not redone):
+#   vast/full_optA.sh pull    published data + the epoch-2 checkpoint + old logs from HF, instead of prep
+#   vast/full_optA.sh bench   60 timed steps with and without --grad_checkpointing (peak memory in the BENCHMARK lines)
+#   EARLY_STOP=0 REQUIRE_RESUME=1 [GRAD_CKPT=0] vast/full_optA.sh train
+#                             EARLY_STOP=0: two val checks without a new best WER would end it midway through the decay
+# Each runs in its own tmux session (full<mode>); logs in runs/, synced to HF results/optA-full/ (+ checkpoints
 # every hour under optA-full/ckpts/).
 set -euo pipefail
 source "$(dirname "$0")/config.sh"
 cd "$ROOT"
-MODE=${1:?prep or train}
+MODE=${1:?prep, pull, bench or train}
 HF_REPO=${HF_REPO:-Luxbg/quran-turbo-streaming-lora}
 LR=${LR:-5e-5}
+EARLY_STOP=${EARLY_STOP:-1}
+GRAD_CKPT=${GRAD_CKPT:-1}
+REQUIRE_RESUME=${REQUIRE_RESUME:-}
 FULL_EA=$ROOT/prepared-full
 FULL_MUA=$ROOT/prepared-muaalem-full
+HF=$ROOT/.venv/bin/hf
+OUT=$ROOT/runs-full
+RUN_DIR=LoRA_streamed_whisper_quran-turbo_EVERYAYAH-ALIGNED-MUAALEM-ALIGNED_24_optA-full_random-masking30_LR-5e-05_r128-mlp128_kd1_g15_eg1_top2_full-streamTrue_random-orderFalse_fraction1
 
 if [ -z "${TMUX:-}" ]; then
   mkdir -p runs
-  S=$([ "$MODE" = prep ] && echo fullprep || echo full)
-  tmux new-session -d -s "$S" "LR=$LR bash $0 $MODE 2>&1 | tee -a $ROOT/runs/full-$MODE.log" 2>/dev/null || echo "already running"
+  S=$([ "$MODE" = train ] && echo full || echo "full$MODE")
+  tmux new-session -d -s "$S" "LR=$LR EARLY_STOP=$EARLY_STOP GRAD_CKPT=$GRAD_CKPT REQUIRE_RESUME=$REQUIRE_RESUME bash $0 $MODE 2>&1 | tee -a $ROOT/runs/full-$MODE.log" 2>/dev/null || echo "already running"
   echo "$MODE in tmux '$S'; log runs/full-$MODE.log"; exit 0
 fi
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
+FLAGS=(--name optA-full --epochs 3 --dataset EVERYAYAH-ALIGNED MUAALEM-ALIGNED --rank 128 --mlp_rank 128 --distill_weight 1
+  --batch_size 24 --learning_rate "$LR" --lora_dropout 0.05 --lr_schedule cosine --warmup_steps 500 --bucket_batches)
+without_grad_ckpt() { local a; ARGS=(); for a in "${TRAIN_ARGS[@]}"; do [ "$a" = --grad_checkpointing ] || ARGS+=("$a"); done; }
+
+if [ "$MODE" = pull ]; then
+  "$HF" auth whoami >/dev/null || { log "log in first: $HF auth login"; exit 1; }
+  fetch() {  # fetch <dataset> <dir>: download, unpack and delete each tar, TSVs next to the data
+    mkdir -p "$2"
+    for a in 1 2 3 4 5; do "$HF" download "$1" --repo-type dataset --local-dir "$2" --exclude 'meta/*.tar' && break; [ "$a" = 5 ] && exit 1; sleep 30; done
+    (cd "$2"; for t in *.tar train/*.tar; do [ -f "$t" ] && tar xf "$t" && rm "$t"; done)
+  }
+  log "pull: EveryAyah"
+  fetch Luxbg/quran-everyayah-aligned "$PREPARED_DIR"
+  mkdir -p "$FULL_EA"; cp "$PREPARED_DIR"/meta/*.tsv "$FULL_EA"/
+  log "pull: Muaalem"
+  fetch Luxbg/quran-muaalem-aligned "$FULL_MUA"
+  cp "$FULL_MUA"/meta/*.tsv "$FULL_MUA"/
+  log "pull: epoch-2 checkpoint and old logs"
+  T=$ROOT/hf-pull
+  "$HF" download "$HF_REPO" optA-full/ckpts/checkpoint/ep2-end-step34722-wer0.86.ckpt --local-dir "$T"
+  mkdir -p "$OUT/ckpts/$RUN_DIR/steps_checkpoint" "$OUT/logs"
+  mv "$T"/optA-full/ckpts/checkpoint/ep2-end-step34722-wer0.86.ckpt "$OUT/ckpts/$RUN_DIR/steps_checkpoint/last.ckpt"
+  # the sync below replaces these on HF, so continue them (new lines, next version_N) instead of starting over
+  "$HF" download "$HF_REPO" --include 'results/optA-full/train-full.log' 'results/optA-full/lightning-logs/*' --local-dir "$T"
+  cp "$T"/results/optA-full/train-full.log runs/
+  cp -r "$T"/results/optA-full/lightning-logs/. "$OUT/logs/"
+  rm -rf "$T"
+  # 17362 batches/epoch is what the checkpoint's cosine schedule and sampler position assume
+  "$PY" - "$FULL_EA" "$FULL_MUA" <<'PYEOF'
+import os, sys
+import pandas as pd
+n = 0
+for d, splits in zip(sys.argv[1:], (("train", "validation"), ("train", "validation"))):
+    for s in splits:
+        t = pd.read_csv(f"{d}/{s}.tsv", sep="\t")
+        missing = [p for c in ("wav_path", "tg_path") for p in t[c].unique() if not os.path.exists(p)]
+        assert not missing, f"{d}/{s}: {len(missing)} files missing, e.g. {missing[0]}"
+        print(d, s, len(t), "clips, all files present")
+        n += len(t) if s == "train" else 0
+assert n // 24 == 17362, f"{n} train clips = {n // 24} batches, the run had 17362"
+PYEOF
+  touch runs/FULLPREP-DONE
+  log "pull done: next bench, then train"
+  exit 0
+fi
+
+if [ "$MODE" = bench ]; then
+  [ -f runs/FULLPREP-DONE ] || { log "data not ready"; exit 1; }
+  export PREPARED_DIR=$FULL_EA PREPARED_MUAALEM_DIR=$FULL_MUA
+  without_grad_ckpt
+  "$PY" training_code/train.py "${TRAIN_ARGS[@]}" "${FLAGS[@]}" --out_dir "$ROOT/runs-bench" --benchmark 60 2>&1 | grep -E "^BENCHMARK|Error|error"
+  "$PY" training_code/train.py "${ARGS[@]}" "${FLAGS[@]}" --out_dir "$ROOT/runs-bench" --benchmark 60 2>&1 | grep -E "^BENCHMARK|Error|error"
+  rm -rf "$ROOT/runs-bench"
+  log "bench done: first line with grad checkpointing, second without"
+  exit 0
+fi
 
 if [ "$MODE" = prep ]; then
   log "full prep: EveryAyah all train reciters"
@@ -54,16 +121,17 @@ fi
 # ---- train ----
 [ -f runs/FULLPREP-DONE ] || { log "full prep not finished"; exit 1; }
 export PREPARED_DIR=$FULL_EA PREPARED_MUAALEM_DIR=$FULL_MUA
-OUT=$ROOT/runs-full
 mkdir -p "$OUT"
+ARGS=("${TRAIN_ARGS[@]}")
+[ "$GRAD_CKPT" = 1 ] || without_grad_ckpt
+STOP=
+[ "$EARLY_STOP" = 1 ] && STOP=--early_stop
 tmux new-session -d -s hfsync-full "while true; do $ROOT/.venv/bin/hf upload $HF_REPO $ROOT/runs results/optA-full --private --include 'full-*.log' --include 'train-full.log' --include '*.csv' --include 'gpu.log' --commit-message 'optA full logs' >> $ROOT/runs/hf_sync_full.log 2>&1; $ROOT/.venv/bin/hf upload $HF_REPO $OUT/logs results/optA-full/lightning-logs --private --include '*.csv' --include '*.yaml' --commit-message 'optA full metrics' >> $ROOT/runs/hf_sync_full.log 2>&1; [ -f $ROOT/runs/FULL-DONE ] && exit 0; sleep 600; done" 2>/dev/null || true
 tmux new-session -d -s ckptsync "bash $ROOT/vast/ckpt_sync.sh $OUT optA-full/ckpts $ROOT/runs/FULL-DONE" 2>/dev/null || true
-log "full train: r128 + mlp128, kd 1, batch 24, LR $LR, 3 epochs, early stop"
+log "full train: r128 + mlp128, kd 1, batch 24, LR $LR, 3 epochs, early stop $EARLY_STOP, grad ckpt $GRAD_CKPT"
+export REQUIRE_RESUME
 for attempt in $(seq 1 20); do
-  if "$PY" training_code/train.py "${TRAIN_ARGS[@]}" --name optA-full --epochs 3 --early_stop --out_dir "$OUT" \
-      --dataset EVERYAYAH-ALIGNED MUAALEM-ALIGNED --rank 128 --mlp_rank 128 --distill_weight 1 \
-      --batch_size 24 --learning_rate "$LR" --lora_dropout 0.05 \
-      --lr_schedule cosine --warmup_steps 500 --bucket_batches \
+  if "$PY" training_code/train.py "${ARGS[@]}" "${FLAGS[@]}" $STOP --out_dir "$OUT" \
       --ckpt auto --ckpt_every_n_steps 1000 --val_check_interval 0.25 --limit_val_batches 1.0 --top_k 2 2>&1 | tee -a runs/train-full.log; then
     log "full train finished"; touch runs/FULL-DONE; exit 0
   fi

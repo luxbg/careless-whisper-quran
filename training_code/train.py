@@ -169,6 +169,8 @@ def train_model(log_output_dir, check_output_dir, model_name, train_set, val_set
         last = Path(check_output_dir) / "steps_checkpoint" / "last.ckpt"
         ckpt = str(last) if last.exists() else None
         print(f"resume: {ckpt or 'none, starting fresh'}")
+        if not ckpt and os.environ.get("REQUIRE_RESUME"):
+            raise SystemExit(f"REQUIRE_RESUME: no {last}, refusing to restart training from scratch")
     trainer.fit(model, ckpt_path=ckpt)
 
 
