@@ -7,22 +7,28 @@ import argparse
 import asyncio
 import collections
 import json
+import time
 from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
 HERE = Path(__file__).resolve().parent
-clients: set[web.WebSocketResponse] = set()
+EVENTS = HERE.parent / "runs-box/monitor-events.log"
+clients: set[asyncio.Queue] = set()
 history = collections.deque(maxlen=1200)  # 10 min of samples, so a reloaded page keeps its charts
 link = {"up": False}
 
 
+def event(text):
+    with open(EVENTS, "a") as f:
+        f.write(f"{time.strftime('%FT%T')} {text}\n")
+
+
 async def publish(msg):
-    for ws in list(clients):
-        try:
-            await ws.send_str(msg)
-        except ConnectionResetError:
-            clients.discard(ws)
+    for q in clients:  # queued, so one slow or frozen tab can't hold up the stream for the others
+        if q.full():
+            q.get_nowait()
+        q.put_nowait(msg)
 
 
 async def box_stream():
@@ -33,32 +39,49 @@ async def box_stream():
             "ssh", "-p", port, "-i", str(Path.home() / ".ssh/vastai_quran"), "-o", "ConnectTimeout=15",
             "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3", "-o", "LogLevel=ERROR", f"root@{host}", "python3 -u -",
             stdin=open(HERE / "box_metrics.py", "rb"), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=2**20)
+        last = time.time()
         async for line in proc.stdout:
             if not line.startswith(b"{"):
                 continue
+            now = time.time()
+            if now - last > 3:
+                event(f"box stream gap {now - last:.1f}s")
+            last = now
             text = line.decode(errors="replace")
             history.append(text)
             if not link["up"]:
                 link["up"] = True
+                event("box stream up")
                 await publish(json.dumps({"link": True}))
             await publish(text)
-        await proc.wait()
+        code = await proc.wait()
         link["up"] = False
+        event(f"box stream ended, ssh exit {code}")
         await publish(json.dumps({"link": False}))
         await asyncio.sleep(3)
 
 
+async def send_loop(ws, q):
+    while True:
+        await ws.send_str(await q.get())
+
+
 async def ws_handler(request):
-    ws = web.WebSocketResponse(heartbeat=20)
+    ws = web.WebSocketResponse()  # no heartbeat: on localhost a closed tab is seen at once, and it would drop background tabs
     await ws.prepare(request)
     await ws.send_str(json.dumps({"link": link["up"], "history": [json.loads(x) for x in history]}))
-    clients.add(ws)
+    q = asyncio.Queue(maxsize=8)
+    clients.add(q)
+    sender = asyncio.create_task(send_loop(ws, q))
+    event(f"page connected, {len(clients)} open")
     try:
         async for msg in ws:
             if msg.type == WSMsgType.ERROR:
                 break
     finally:
-        clients.discard(ws)
+        clients.discard(q)
+        sender.cancel()
+        event(f"page disconnected, code {ws.close_code}, {len(clients)} open")
     return ws
 
 

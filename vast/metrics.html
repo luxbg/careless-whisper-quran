@@ -200,9 +200,13 @@ function health() {
   const age = lastRecv ? (Date.now() - lastRecv) / 1000 : null, s = samples[samples.length - 1];
   const logAge = s && s.train ? s.train.log_age_s : null;
   let cls = "", text = "Connecting…", alert = "";
-  if (!linkUp || age == null || age > 5) {
-    cls = "bad"; text = lastRecv ? `Connection lost, last data ${dur(age)} ago` : "Connecting to box…";
-    if (lastRecv) alert = "These numbers are stale. Reconnecting to the box.";
+  if (age == null) {
+    text = "Connecting to box…";
+  } else if (!linkUp || age > 20) {
+    cls = "bad"; text = `Connection lost, last data ${dur(age)} ago`;
+    alert = "These numbers are stale. Reconnecting to the box.";
+  } else if (age > 5) {
+    cls = "warn"; text = `Delayed, last data ${dur(age)} ago`;
   } else if (logAge != null && logAge > 300) {
     cls = "warn"; text = "Live, but no training output";
     alert = `The training log hasn't changed for ${dur(logAge)}. Training may have stopped.`;
@@ -225,14 +229,22 @@ function connect() {
     const m = JSON.parse(e.data);
     if ("link" in m) linkUp = m.link;
     if (m.history) m.history.forEach(add);
-    if (m.t) { add(m); lastRecv = Date.now(); linkUp = true; }
+    if (m.t) { add(m); linkUp = true; }
     const s = samples[samples.length - 1];
-    if (s) { if (m.history && !lastRecv) lastRecv = Date.now(); render(s); }
+    if (m.t || (m.history && m.history.length)) lastRecv = Date.now();
+    if (s) render(s);
     health();
   };
-  ws.onclose = () => { linkUp = false; health(); setTimeout(connect, 1500); };
+  ws.onclose = () => { linkUp = false; health(); setTimeout(connect, 1000); };
+  socket = ws;
 }
+let socket;
 connect();
+// A tab coming back from the background may have a dead socket and no timer has run: reconnect straight away.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && socket.readyState > 1) connect();
+  health();
+});
 addEventListener("resize", () => { const s = samples[samples.length - 1]; if (s) render(s); });
 </script>
 </body>
