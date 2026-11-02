@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Training Monitor</title>
+<style>
+:root {
+  --bg: #f4f5f2; --panel: #ffffff; --line: #dfe2da; --ink: #1b1f1a; --muted: #5f675d;
+  --accent: #1f7a57; --gpu: #1f7a57; --cpu: #2b62a8; --warn: #a65f00; --bad: #b3261e; --track: #e7e9e2;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111411; --panel: #1a1e1a; --line: #2d332c; --ink: #edf0ea; --muted: #a0a89d;
+    --accent: #5bc497; --gpu: #5bc497; --cpu: #7fb0ec; --warn: #e6a94f; --bad: #f2877f; --track: #2a2f29;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.4 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+main { max-width: 1120px; margin: 0 auto; padding: 20px 16px 40px; display: grid; gap: 14px; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+h1 { font-size: 16px; font-weight: 600; margin: 0; }
+h2 { font-size: 13px; font-weight: 600; margin: 0; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.status { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.dot.live { background: var(--accent); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; min-width: 0; }
+.num { font-variant-numeric: tabular-nums; }
+.hero { display: grid; gap: 14px; }
+.hero-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px 24px; }
+.label { color: var(--muted); font-size: 13px; }
+.big { font-size: 36px; line-height: 1.1; font-weight: 650; letter-spacing: -.01em; }
+.big small { font-size: 16px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+.sub { color: var(--muted); font-size: 13px; }
+.bar { height: 14px; background: var(--track); border-radius: 7px; overflow: hidden; }
+.bar > div { height: 100%; width: 0; background: var(--accent); transition: width .4s linear; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+.head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.pct { font-size: 40px; font-weight: 650; line-height: 1; }
+.pct small { font-size: 18px; font-weight: 500; color: var(--muted); }
+canvas { display: block; width: 100%; height: 86px; margin: 10px 0 12px; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 0; }
+.stats div { min-width: 0; } .stats dt { color: var(--muted); font-size: 13px; } .stats dd { margin: 0; font-weight: 550; }
+.mini { height: 6px; background: var(--track); border-radius: 3px; overflow: hidden; margin-top: 4px; }
+.mini > div { height: 100%; width: 0; transition: width .4s linear; }
+.cores { display: grid; grid-template-columns: repeat(auto-fill, minmax(24px, 1fr)); gap: 4px; margin-top: 14px; }
+.core { height: 34px; background: var(--track); border-radius: 3px; position: relative; overflow: hidden; }
+.core > div { position: absolute; left: 0; right: 0; bottom: 0; background: var(--cpu); transition: height .4s linear; }
+table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+th, td { text-align: right; padding: 6px 4px; border-top: 1px solid var(--line); font-size: 14px; }
+th { color: var(--muted); font-weight: 500; border-top: 0; }
+th:first-child, td:first-child { text-align: left; }
+.empty { color: var(--muted); padding-top: 8px; }
+.alert { display: none; padding: 10px 14px; border: 1px solid var(--warn); border-radius: 8px; color: var(--warn); }
+.alert.show { display: block; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="title">Training Monitor</h1>
+    <span class="status"><span id="dot" class="dot"></span><span id="link" role="status">Connecting…</span></span>
+  </header>
+  <div id="alert" class="alert" role="alert"></div>
+
+  <section class="panel hero" aria-label="Training progress">
+    <div class="hero-top">
+      <div><div class="label">Step</div>
+        <div class="big num"><span id="step">–</span> <small>/ <span id="total">–</span></small></div>
+        <div class="sub num" id="stepSub">&nbsp;</div></div>
+      <div><div class="label">Time left</div>
+        <div class="big num" id="left">–</div>
+        <div class="sub num" id="finish">&nbsp;</div></div>
+      <div><div class="label">Speed</div>
+        <div class="big num" id="rate">–</div>
+        <div class="sub num" id="rateSub">&nbsp;</div></div>
+    </div>
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="pb"><div id="fill"></div></div>
+    <div class="sub num" id="phase">&nbsp;</div>
+  </section>
+
+  <div class="grid2">
+    <section class="panel" aria-label="GPU">
+      <div class="head"><h2>GPU</h2><span class="sub" id="gpuName"></span></div>
+      <div class="pct num"><span id="gpuUtil">–</span><small>% busy</small></div>
+      <canvas id="gpuChart" aria-hidden="true"></canvas>
+      <dl class="stats">
+        <div><dt>Memory</dt><dd class="num" id="vram">–</dd><div class="mini"><div id="vramBar" style="background:var(--gpu)"></div></div></div>
+        <div><dt>Power</dt><dd class="num" id="power">–</dd><div class="mini"><div id="powerBar" style="background:var(--gpu)"></div></div></div>
+        <div><dt>Temperature</dt><dd class="num" id="temp">–</dd></div>
+        <div><dt>Clock</dt><dd class="num" id="clock">–</dd></div>
+      </dl>
+    </section>
+    <section class="panel" aria-label="CPU">
+      <div class="head"><h2>CPU</h2><span class="sub num" id="cpuName"></span></div>
+      <div class="pct num"><span id="cpu">–</span><small>% all cores</small></div>
+      <canvas id="cpuChart" aria-hidden="true"></canvas>
+      <dl class="stats">
+        <div><dt>Busiest core</dt><dd class="num" id="busiest">–</dd></div>
+        <div><dt>System RAM</dt><dd class="num" id="ram">–</dd></div>
+      </dl>
+      <div class="cores" id="cores" role="img" aria-label="Usage per CPU thread"></div>
+    </section>
+  </div>
+
+  <section class="panel" aria-label="Validation results">
+    <h2>Validation</h2>
+    <div id="vals" class="empty">No validation results yet.</div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const samples = [];
+const MAX = 600; // 5 min at 2 samples/s
+let lastT = 0, lastRecv = 0, linkUp = false;
+
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+function dur(s) {
+  if (s == null) return "–";
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  return h ? `${h}h ${String(m).padStart(2, "0")}m` : m ? `${m}m ${String(s % 60).padStart(2, "0")}s` : `${s}s`;
+}
+function fmt(x, d = 0) { return x == null ? "–" : x.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }); }
+
+function draw(id, get, color) {
+  const c = $(id), dpr = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== w * dpr || c.height !== h * dpr) { c.width = w * dpr; c.height = h * dpr; }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.strokeStyle = css("--line"); g.lineWidth = 1;
+  for (const f of [0, .5, 1]) {
+    const y = Math.round(1 + (h - 2) * f) + .5;
+    g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
+  }
+  if (samples.length < 2) return;
+  const x = i => w - (samples.length - 1 - i) * w / (MAX - 1);
+  const y = v => 1 + (h - 2) * (1 - (v ?? 0) / 100);
+  g.beginPath();
+  samples.forEach((s, i) => i ? g.lineTo(x(i), y(get(s))) : g.moveTo(x(i), y(get(s))));
+  g.lineTo(w, h); g.lineTo(x(0), h); g.closePath();
+  g.globalAlpha = .14; g.fillStyle = color; g.fill(); g.globalAlpha = 1;
+  g.beginPath();
+  samples.forEach((s, i) => i ? g.lineTo(x(i), y(get(s))) : g.moveTo(x(i), y(get(s))));
+  g.strokeStyle = color; g.lineWidth = 1.5; g.stroke();
+}
+
+function render(s) {
+  const t = s.train || {}, g = s.gpu || {};
+  const hasStep = t.step != null && t.total != null;
+  $("step").textContent = fmt(t.step);
+  $("total").textContent = fmt(t.total);
+  const pct = hasStep ? 100 * t.step / t.total : 0;
+  $("fill").style.width = pct + "%";
+  $("pb").setAttribute("aria-valuenow", pct.toFixed(1));
+  $("stepSub").textContent = hasStep ? `${pct.toFixed(2)}% done, ${fmt(t.total - t.step)} steps to go` : " ";
+  $("left").textContent = dur(t.left_s);
+  $("finish").textContent = t.left_s != null ? "Finishes around " + new Date((s.t + t.left_s) * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : " ";
+  $("rate").innerHTML = t.rate ? `${(1 / t.rate).toFixed(2)} <small>s/step</small>` : "–";
+  $("rateSub").textContent = t.rate ? `${t.rate.toFixed(2)} steps/s, recent average` : " ";
+  $("phase").textContent = t.phase === "validating"
+    ? `Validating, batch ${fmt(t.val_batch)} of ${fmt(t.val_batches)}`
+    : t.phase === "training"
+      ? `Training, epoch index ${t.epoch}, batch ${fmt(t.batch)} of ${fmt(t.batches)}` + (t.loss != null ? `, loss ${t.loss.toFixed(3)}` : "") + (t.lr ? `, LR ${t.lr.toExponential(2)}` : "")
+      : "Waiting for training output";
+
+  $("gpuName").textContent = g.name || "";
+  $("gpuUtil").textContent = fmt(g.util);
+  $("vram").textContent = g.mem_used != null ? `${(g.mem_used / 1024).toFixed(1)} / ${(g.mem_total / 1024).toFixed(0)} GB` : "–";
+  $("vramBar").style.width = g.mem_total ? 100 * g.mem_used / g.mem_total + "%" : 0;
+  $("power").textContent = g.power != null ? `${fmt(g.power)} / ${fmt(g.power_limit)} W` : "–";
+  $("powerBar").style.width = g.power_limit ? Math.min(100, 100 * g.power / g.power_limit) + "%" : 0;
+  $("temp").textContent = g.temp != null ? `${fmt(g.temp)} °C` : "–";
+  $("clock").textContent = g.clock != null ? `${fmt(g.clock)} MHz` : "–";
+
+  $("cpu").textContent = fmt(s.cpu);
+  $("cpuName").textContent = `${s.cores.length} threads`;
+  $("busiest").textContent = fmt(Math.max(...s.cores)) + "%";
+  $("ram").textContent = `${s.ram_used.toFixed(0)} / ${s.ram_total.toFixed(0)} GB`;
+  const box = $("cores");
+  if (box.children.length !== s.cores.length) box.innerHTML = s.cores.map(() => '<div class="core"><div></div></div>').join("");
+  s.cores.forEach((v, i) => box.children[i].firstChild.style.height = v + "%");
+
+  if (t.vals && t.vals.length) {
+    const best = Math.min(...t.vals.map(v => v.wer));
+    $("vals").className = "";
+    $("vals").innerHTML = `<table><thead><tr><th>Step</th><th>WER</th><th>CER</th></tr></thead><tbody>${t.vals.slice().reverse().map(v =>
+      `<tr><td class="num">${fmt(v.step)}</td><td class="num">${(v.wer * 100).toFixed(2)}%${v.wer === best ? " (best)" : ""}</td><td class="num">${(v.cer * 100).toFixed(2)}%</td></tr>`).join("")}</tbody></table>`;
+  }
+  draw("gpuChart", x => x.gpu && x.gpu.util, css("--gpu"));
+  draw("cpuChart", x => x.cpu, css("--cpu"));
+  document.title = hasStep ? `${pct.toFixed(1)}% · ${dur(t.left_s)} left` : "Training Monitor";
+}
+
+function health() {
+  const age = lastRecv ? (Date.now() - lastRecv) / 1000 : null, s = samples[samples.length - 1];
+  const logAge = s && s.train ? s.train.log_age_s : null;
+  let cls = "", text = "Connecting…", alert = "";
+  if (!linkUp || age == null || age > 5) {
+    cls = "bad"; text = lastRecv ? `Connection lost, last data ${dur(age)} ago` : "Connecting to box…";
+    if (lastRecv) alert = "These numbers are stale. Reconnecting to the box.";
+  } else if (logAge != null && logAge > 300) {
+    cls = "warn"; text = "Live, but no training output";
+    alert = `The training log hasn't changed for ${dur(logAge)}. Training may have stopped.`;
+  } else { cls = "live"; text = `Live, updated ${age.toFixed(1)}s ago`; }
+  $("dot").className = "dot " + cls;
+  $("link").textContent = text;
+  $("alert").textContent = alert;
+  $("alert").className = "alert" + (alert ? " show" : "");
+}
+setInterval(health, 500);
+
+function add(s) {
+  if (s.t <= lastT) return;
+  lastT = s.t; samples.push(s);
+  if (samples.length > MAX) samples.shift();
+}
+function connect() {
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if ("link" in m) linkUp = m.link;
+    if (m.history) m.history.forEach(add);
+    if (m.t) { add(m); lastRecv = Date.now(); linkUp = true; }
+    const s = samples[samples.length - 1];
+    if (s) { if (m.history && !lastRecv) lastRecv = Date.now(); render(s); }
+    health();
+  };
+  ws.onclose = () => { linkUp = false; health(); setTimeout(connect, 1500); };
+}
+connect();
+addEventListener("resize", () => { const s = samples[samples.length - 1]; if (s) render(s); });
+</script>
+</body>
+</html>
