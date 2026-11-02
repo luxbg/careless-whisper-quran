@@ -207,6 +207,8 @@ class LoRAStreamedWhisper(WhisperCustomModel):
                 raise KeyError(f"--lora_ckpt {cfg.lora_ckpt}: {len(lora)} keys, mismatched {bad[:3]}")
             self.model.load_state_dict(lora, strict=False)
             print(f"loaded {len(lora)} LoRA tensors from {cfg.lora_ckpt}")
+        if cfg.slice_group > 1 and not (whisper_rt.streaming_model.SDPA and whisper_rt.streaming_model.FAST):
+            raise ValueError("--slice_group needs WHISPER_SDPA=1 and WHISPER_FAST=1")
         self.model.encoder._use_mask(True)
         self.model.encoder.grad_checkpointing = cfg.grad_checkpointing
         # checkpoints hold only the LoRA weights (see on_save_checkpoint); the frozen base comes from --size
@@ -417,7 +419,9 @@ class LoRAStreamedWhisper(WhisperCustomModel):
         kv_d = [tuple(t.detach().float().requires_grad_(train) for t in p) for p in kv] if kv else None
         loss = torch.zeros((), device=input_ids.device)
         kd_total = torch.zeros((), device=input_ids.device)
-        for i in sample_points:
+        if self.cfg.slice_group > 1:
+            loss, kd_total = self._grouped_slices(dec_input_ids, labels, endpoints, kv_d, teacher, sample_points, train)
+        for i in sample_points if self.cfg.slice_group <= 1 else ():
             xa = [(k[:, :i], v[:, :i]) for k, v in kv_d] if kv else feats[:, :i]
             out = self.model.decoder(dec_input_ids, xa, dump_type="None")
             frame_labels = self._calc_labels(labels, endpoints, i)
@@ -450,6 +454,40 @@ class LoRAStreamedWhisper(WhisperCustomModel):
             if self.cfg.lr_schedule == "cosine":
                 self.lr_schedulers().step()
         return loss
+
+    def _grouped_slices(self, dec_input_ids, labels, endpoints, kv_d, teacher, sample_points, train):
+        """The slice loop as fewer, wider decoder passes: each pass stacks up to --slice_group prefixes along the batch,
+        with a mask instead of a shorter k/v, so same losses and gradients with far fewer GPU kernels to launch (each
+        launch costs CPU on one core, which is what limits training). --slice_group_tokens caps a pass's logits memory."""
+        B, T = dec_input_ids.shape
+        S = len(sample_points)
+        g = max(1, min(self.cfg.slice_group, self.cfg.slice_group_tokens // (B * T)))
+        device = dec_input_ids.device
+        loss = torch.zeros((), device=device)
+        kd_total = torch.zeros((), device=device)
+        for n in range(0, S, g):
+            points = sample_points[n:n + g]  # sorted, so the pass pads to its own longest prefix only
+            G, L = len(points), points[-1]
+            ends = torch.tensor(points, device=device).repeat_interleave(B)
+            heard_audio = (torch.arange(L, device=device) < ends[:, None])[:, None, None]
+            xa = [(k[:, :L].repeat(G, 1, 1), v[:, :L].repeat(G, 1, 1), heard_audio) for k, v in kv_d]
+            out = self.model.decoder(dec_input_ids.repeat(G, 1), xa, dump_type="None").view(G, B, T, -1)
+            frame_labels = torch.stack([self._calc_labels(labels, endpoints, i) for i in points])
+            ce = F.cross_entropy(out.view(-1, out.size(-1)), frame_labels.view(-1), ignore_index=-100, reduction="none")
+            # per-slice means, like loss_fn on each slice: slices with few heard tokens keep their full weight
+            group_loss = (ce.view(G, B, T).sum((1, 2)) / (frame_labels != -100).sum((1, 2))).sum() / S
+            if teacher is not None:
+                heard = ((frame_labels == labels) & (frame_labels != -100)).float()
+                tau = self.cfg.distill_temp
+                kl_tok = F.kl_div(F.log_softmax(out.float() / tau, -1), teacher.expand(G, -1, -1, -1), log_target=True, reduction="none").sum(-1)
+                kd = (kl_tok * heard).sum((1, 2)) / heard.sum((1, 2)).clamp(min=1) * tau * tau
+                group_loss = group_loss + self.cfg.distill_weight * kd.sum() / S
+                kd_total = kd_total + kd.detach().sum() / S
+            if train:
+                self.manual_backward(group_loss)
+            loss = loss + group_loss.detach()
+            del out, ce
+        return loss, kd_total
 
     @torch.no_grad()
     def _teacher_logprobs(self, mel: Tensor, dec_input_ids: Tensor) -> Tensor:

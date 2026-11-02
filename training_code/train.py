@@ -236,6 +236,8 @@ if __name__ == "__main__":
         validate_ckpt=args.validate_ckpt,
         lr_schedule=args.lr_schedule,
         min_lr_ratio=args.min_lr_ratio,
+        slice_group=args.slice_group,
+        slice_group_tokens=args.slice_group_tokens,
         bucket_batches=args.bucket_batches,
     )
     cfg.logger = args.logger

@@ -7,8 +7,8 @@
 #                             stop on val WER (EveryAyah + Muaalem validation), resumes from last.ckpt after a crash.
 #   Epoch 3 on a new box (hf logged in; push with NO_FC=1, then NO_FC=1 setup.sh: alignment is not redone):
 #   vast/full_optA.sh pull    published data + the epoch-2 checkpoint + old logs from HF, instead of prep
-#   vast/full_optA.sh bench   60 timed steps with and without --grad_checkpointing (peak memory in the BENCHMARK lines)
-#   EARLY_STOP=0 REQUIRE_RESUME=1 [GRAD_CKPT=0] vast/full_optA.sh train
+#   vast/full_optA.sh bench   60 timed steps at --slice_group 1, 5, 10 (peak memory in the BENCHMARK lines)
+#   EARLY_STOP=0 REQUIRE_RESUME=1 [GRAD_CKPT=0] [SLICE_GROUP=5] vast/full_optA.sh train
 #                             EARLY_STOP=0: two val checks without a new best WER would end it midway through the decay
 # Each runs in its own tmux session (full<mode>); logs in runs/, synced to HF results/optA-full/ (+ checkpoints
 # every hour under optA-full/ckpts/).
@@ -20,6 +20,7 @@ HF_REPO=${HF_REPO:-Luxbg/quran-turbo-streaming-lora}
 LR=${LR:-5e-5}
 EARLY_STOP=${EARLY_STOP:-1}
 GRAD_CKPT=${GRAD_CKPT:-1}
+SLICE_GROUP=${SLICE_GROUP:-1}
 REQUIRE_RESUME=${REQUIRE_RESUME:-}
 FULL_EA=$ROOT/prepared-full
 FULL_MUA=$ROOT/prepared-muaalem-full
@@ -30,7 +31,7 @@ RUN_DIR=LoRA_streamed_whisper_quran-turbo_EVERYAYAH-ALIGNED-MUAALEM-ALIGNED_24_o
 if [ -z "${TMUX:-}" ]; then
   mkdir -p runs
   S=$([ "$MODE" = train ] && echo full || echo "full$MODE")
-  tmux new-session -d -s "$S" "LR=$LR EARLY_STOP=$EARLY_STOP GRAD_CKPT=$GRAD_CKPT REQUIRE_RESUME=$REQUIRE_RESUME bash $0 $MODE 2>&1 | tee -a $ROOT/runs/full-$MODE.log" 2>/dev/null || echo "already running"
+  tmux new-session -d -s "$S" "LR=$LR EARLY_STOP=$EARLY_STOP GRAD_CKPT=$GRAD_CKPT SLICE_GROUP=$SLICE_GROUP REQUIRE_RESUME=$REQUIRE_RESUME bash $0 $MODE 2>&1 | tee -a $ROOT/runs/full-$MODE.log" 2>/dev/null || echo "already running"
   echo "$MODE in tmux '$S'; log runs/full-$MODE.log"; exit 0
 fi
 log() { echo "[$(date -u +%FT%TZ)] $*"; }
@@ -135,7 +136,7 @@ tmux new-session -d -s ckptsync "bash $ROOT/vast/ckpt_sync.sh $OUT optA-full/ckp
 log "full train: r128 + mlp128, kd 1, batch 24, LR $LR, 3 epochs, early stop $EARLY_STOP, grad ckpt $GRAD_CKPT"
 export REQUIRE_RESUME
 for attempt in $(seq 1 20); do
-  if "$PY" training_code/train.py "${ARGS[@]}" "${FLAGS[@]}" $STOP --out_dir "$OUT" \
+  if "$PY" training_code/train.py "${ARGS[@]}" "${FLAGS[@]}" $STOP --slice_group "$SLICE_GROUP" --out_dir "$OUT" \
       --ckpt auto --ckpt_every_n_steps 1000 --val_check_interval 0.25 --limit_val_batches 1.0 --top_k 2 2>&1 | tee -a runs/train-full.log; then
     log "full train finished"; touch runs/FULL-DONE; exit 0
   fi

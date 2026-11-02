@@ -69,6 +69,8 @@ class Config:
     lr_schedule: str = "plateau"
     bucket_batches: bool = False
     min_lr_ratio: float = 0.02
+    slice_group: int = 1
+    slice_group_tokens: int = 24000
 
 def parse_cmdl():
     # parser
@@ -137,6 +139,8 @@ def parse_cmdl():
     parser.add_argument('--bucket_batches', action="store_true",
                         help="batches of similar-length clips (needs a duration column in the TSVs)")
     parser.add_argument('--min_lr_ratio', type=float, default=0.02, help="cosine schedule floor, fraction of the LR")
+    parser.add_argument('--slice_group', type=int, default=1, help="--shared_encoder: decoder prefixes per pass (same gradients, fewer GPU kernels)")
+    parser.add_argument('--slice_group_tokens', type=int, default=24000, help="Max sequences x tokens in one grouped pass (logits memory)")
     parser.add_argument('--max_steps', type=int, help="Stop after this many optimizer steps (-1 = epochs decide)", default=-1)
     parser.add_argument('--benchmark', type=int, help="Time N training steps (no val/ckpts) and project the full run", default=0)
     parser.add_argument('--usd_per_hour', type=float, help="GPU price for the --benchmark cost projection", default=0.0)
