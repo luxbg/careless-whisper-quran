@@ -41,9 +41,11 @@ without_grad_ckpt() { local a; ARGS=(); for a in "${TRAIN_ARGS[@]}"; do [ "$a" =
 if [ "$MODE" = pull ]; then
   "$HF" auth whoami >/dev/null || { log "log in first: $HF auth login"; exit 1; }
   fetch() {  # fetch <dataset> <dir>: download, unpack and delete each tar, TSVs next to the data
+    [ -f "$2/.fetched" ] && return 0  # the tars are gone once unpacked: a rerun would download them all again
     mkdir -p "$2"
     for a in 1 2 3 4 5; do "$HF" download "$1" --repo-type dataset --local-dir "$2" --exclude 'meta/*.tar' && break; [ "$a" = 5 ] && exit 1; sleep 30; done
     (cd "$2"; for t in *.tar train/*.tar; do [ -f "$t" ] && tar xf "$t" && rm "$t"; done)
+    touch "$2/.fetched"
   }
   log "pull: EveryAyah"
   fetch Luxbg/quran-everyayah-aligned "$PREPARED_DIR"
@@ -53,11 +55,13 @@ if [ "$MODE" = pull ]; then
   cp "$FULL_MUA"/meta/*.tsv "$FULL_MUA"/
   log "pull: epoch-2 checkpoint and old logs"
   T=$ROOT/hf-pull
-  "$HF" download "$HF_REPO" optA-full/ckpts/checkpoint/ep2-end-step34722-wer0.86.ckpt --local-dir "$T"
   mkdir -p "$OUT/ckpts/$RUN_DIR/steps_checkpoint" "$OUT/logs"
-  mv "$T"/optA-full/ckpts/checkpoint/ep2-end-step34722-wer0.86.ckpt "$OUT/ckpts/$RUN_DIR/steps_checkpoint/last.ckpt"
+  if [ ! -f "$OUT/ckpts/$RUN_DIR/steps_checkpoint/last.ckpt" ]; then
+    "$HF" download "$HF_REPO" optA-full/ckpts/checkpoint/ep2-end-step34722-wer0.86.ckpt --local-dir "$T"
+    mv "$T"/optA-full/ckpts/checkpoint/ep2-end-step34722-wer0.86.ckpt "$OUT/ckpts/$RUN_DIR/steps_checkpoint/last.ckpt"
+  fi
   # the sync below replaces these on HF, so continue them (new lines, next version_N) instead of starting over
-  "$HF" download "$HF_REPO" --include 'results/optA-full/train-full.log' 'results/optA-full/lightning-logs/*' --local-dir "$T"
+  "$HF" download "$HF_REPO" --include 'results/optA-full/train-full.log' --include 'results/optA-full/lightning-logs/*' --local-dir "$T"
   cp "$T"/results/optA-full/train-full.log runs/
   cp -r "$T"/results/optA-full/lightning-logs/. "$OUT/logs/"
   rm -rf "$T"
