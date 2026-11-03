@@ -13,6 +13,7 @@ from pathlib import Path
 VAST = str(Path(__file__).resolve().parent.parent / ".venv-tools/bin/vastai")
 IMAGE = "pytorch/pytorch:2.8.0-cuda12.8-cudnn9-runtime"
 KEY = str(Path.home() / ".ssh/vastai_quran")
+DISK = "200"
 QUERY = ('num_gpus=1 verified=true gpu_ram>=23 compute_cap>=800 reliability>0.99 disk_space>=200 '
          'cpu_cores_effective>=12 inet_down>=500 direct_port_count>0 rentable=true '
          'gpu_name in ["RTX 4090","RTX 5090","A100 SXM4","A100 PCIE"]')
@@ -39,7 +40,7 @@ def ssh_ok(port, host):
 
 
 def try_offer(offer_id, deadline_s):
-    created = vast("create", "instance", str(offer_id), "--image", IMAGE, "--disk", "200", "--ssh", "--direct",
+    created = vast("create", "instance", str(offer_id), "--image", IMAGE, "--disk", DISK, "--ssh", "--direct",
                    "--label", "quran-stream-bench")
     iid = created.get("new_contract") if isinstance(created, dict) else None
     if not iid:
@@ -75,15 +76,16 @@ def try_offer(offer_id, deadline_s):
 
 
 def main():
-    global IMAGE
+    global IMAGE, DISK
     ap = argparse.ArgumentParser()
     ap.add_argument("--first", type=int, help="offer id to try first")
     ap.add_argument("--max-dph", type=float, default=0.70)
     ap.add_argument("--tries", type=int, default=4)
     ap.add_argument("--deadline", type=int, default=300)
     ap.add_argument("--image", default=IMAGE, help="older driver (offer cuda_max_good < 12.8): pytorch/pytorch:2.5.1-cuda12.1-cudnn9-runtime")
+    ap.add_argument("--disk", default=DISK, help="GB")
     args = ap.parse_args()
-    IMAGE = args.image
+    IMAGE, DISK = args.image, args.disk
 
     tried_machines = set()
     queue = [args.first] if args.first else []

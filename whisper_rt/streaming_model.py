@@ -107,7 +107,8 @@ class LoRAMultiHeadAttention(LightningModule):
 
         if isinstance(xa, tuple):
             # cross-attention keys/values computed once per step (StreamingTextDecoder.cross_kv), sliced per prefix
-            k, v = (t.to(q.dtype) for t in xa)
+            k, v = (t.to(q.dtype) for t in xa[:2])
+            mask = xa[2] if len(xa) == 3 else mask  # grouped slices: which audio frames each sequence may hear
         elif kv_cache is None or xa is None or self.key not in kv_cache:
             xa = None if xa is None else _lp(xa)
             k = self.key(x if xa is None else xa)
@@ -126,9 +127,9 @@ class LoRAMultiHeadAttention(LightningModule):
     ):
         n_batch, n_ctx, n_state = q.shape
         _, k_ctx, _ = k.shape
-        if SDPA and kv_cache is None and (mask is None or k_ctx == n_ctx):
+        if SDPA and kv_cache is None and (mask is None or k_ctx == n_ctx or mask.dtype == torch.bool):
             h = lambda t: t.view(*t.shape[:2], self.n_head, -1).transpose(1, 2)
-            m = None if mask is None else mask[:n_ctx, :n_ctx].to(q.dtype)
+            m = mask if mask is None or mask.dtype == torch.bool else mask[:n_ctx, :n_ctx].to(q.dtype)
             return F.scaled_dot_product_attention(h(q), h(k), h(v), attn_mask=m).transpose(1, 2).flatten(start_dim=2), None
         scale = (n_state // self.n_head) ** -0.25
         q = q.view(*q.shape[:2], self.n_head, -1).permute(0, 2, 1, 3) * scale

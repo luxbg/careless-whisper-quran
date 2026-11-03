@@ -33,6 +33,6 @@ print("bf16", torch.cuda.is_bf16_supported(), "| onnxruntime", ort.__version__, 
 PYEOF
 
 [ -f "$BASE_PT" ] || "$PY" -m quran.convert_hf_to_openai --out "$BASE_PT" --dtype float32
-for f in model.onnx tokens.txt tokenizer.model; do [ -f "$FC_DIR/$f" ] || { echo "missing $FC_DIR/$f: run vast/push.sh from the Mac"; exit 1; }; done
+[ -n "${NO_FC:-}" ] || for f in model.onnx tokens.txt tokenizer.model; do [ -f "$FC_DIR/$f" ] || { echo "missing $FC_DIR/$f: run vast/push.sh from the Mac"; exit 1; }; done
 df -h /workspace | tail -1
 echo "setup done. next: bash vast/bench.sh   (or vast/prep.sh pilot)"
