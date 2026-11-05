@@ -1,0 +1,51 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "hf-work-files",
+      "runtimeExecutable": "/Users/luxbug/Work/careless-whisper-quran/.venv/bin/python",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8765",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "/Users/luxbug/Work/careless-whisper-quran/hf_work"
+      ],
+      "port": 8765
+    },
+    {
+      "name": "live-dashboard",
+      "runtimeExecutable": "/Users/luxbug/Work/careless-whisper-quran/.venv/bin/python",
+      "runtimeArgs": [
+        "/Users/luxbug/Work/careless-whisper-quran/vast/live_server.py",
+        "--port",
+        "8766"
+      ],
+      "port": 8766
+    },
+    {
+      "name": "rolling-lab",
+      "runtimeExecutable": "/Users/luxbug/Work/careless-whisper-quran/.venv/bin/python",
+      "runtimeArgs": [
+        "-u",
+        "-m",
+        "quran.rolling_lab",
+        "--port",
+        "8770"
+      ],
+      "port": 8770
+    },
+    {
+      "name": "training-monitor",
+      "runtimeExecutable": "/Users/luxbug/Work/careless-whisper-quran/.venv/bin/python",
+      "runtimeArgs": [
+        "/Users/luxbug/Work/careless-whisper-quran/vast/metrics_server.py",
+        "--port",
+        "8771"
+      ],
+      "port": 8771
+    }
+  ]
+}

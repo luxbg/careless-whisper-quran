@@ -4,9 +4,11 @@
     python -m quran.live_mic --engine torch --lora mac_test/final.ckpt
     python -m quran.live_mic --lora mac_test/final.ckpt --wav clip.flac   # replay a file as if it were the mic
 
-Recitation is cut into segments at pauses (and before Whisper's 30 s window): each segment streams from a
-fresh model state, finished segments become lines on the page. Decoding settings match the evaluation
-(rollback 8, cap 8 tokens per chunk). On the Mac the decoder re-reads the whole segment text every chunk,
+Recitation is cut into segments at pauses: each segment streams from a fresh model state, finished segments
+become lines on the page. Speech without a pause is cut every --max-seg-s (default 8 s); the next segment starts
+with the last --overlap-s (default 3 s) of audio, a rolling buffer, and only the words after the point where its
+text lines up with the line so far are added, so no word is lost at the cut and the line keeps growing.
+Decoding settings match the evaluation (rollback 8, cap 8 tokens per chunk). On the Mac the decoder re-reads the whole segment text every chunk,
 so compute grows within a long segment; the page shows ms per chunk and how far behind the mic it is.
 """
 import os
@@ -14,6 +16,7 @@ import os
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 import argparse
+import difflib
 import json
 import queue
 import threading
@@ -26,6 +29,7 @@ import soundfile as sf
 import torch
 
 from quran.eval_streaming import LOOKAHEAD_SAMPLES, MAX_SAMPLES, sync
+from quran.scoring import skeleton
 from quran.streaming_io import fold_lora, load_trained
 from whisper_rt.audio import SAMPLE_RATE, SpectrogramStream
 from whisper_rt.streaming_decoding import DecodingOptions
@@ -47,10 +51,13 @@ body { margin: 0; background: var(--bg); color: var(--fg); font-family: Hafs, se
 #current { color: var(--live); }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); margin-right: 6px; }
 .dot.on { background: #d33; }
+#reset { margin-left: auto; font: inherit; color: var(--fg); background: none; border: 1px solid var(--muted);
+  border-radius: 6px; padding: 1px 10px; cursor: pointer; }
 </style></head><body>
 <div id="status"><span><span id="dot" class="dot"></span><b id="state">connecting</b></span>
 <span>chunk <b id="chunk">-</b> ms</span><span>compute <b id="ms">-</b> ms/chunk</span>
-<span>behind mic <b id="behind">-</b> s</span><span>segment <b id="seg">-</b> s</span></div>
+<span>behind mic <b id="behind">-</b> s</span><span>segment <b id="seg">-</b> s</span>
+<button id="reset">reset transcript</button></div>
 <div id="text"><div id="lines"></div><div id="current"></div></div>
 <script>
 const $ = id => document.getElementById(id);
@@ -58,6 +65,7 @@ let shown = 0;
 const es = new EventSource('/events');
 es.onmessage = e => {
   const s = JSON.parse(e.data);
+  if (s.lines.length < shown) { $('lines').replaceChildren(); shown = 0; }
   while (shown < s.lines.length) { const d = document.createElement('div'); d.className = 'line';
     d.textContent = s.lines[shown++]; $('lines').appendChild(d); }
   $('current').textContent = s.current;
@@ -66,6 +74,7 @@ es.onmessage = e => {
   $('seg').textContent = s.seg_s;
   if (s.current) window.scrollTo(0, document.body.scrollHeight);
 };
+$('reset').onclick = () => fetch('/reset', { method: 'POST' });
 es.onerror = () => { $('state').textContent = 'disconnected'; };
 </script></body></html>"""
 
@@ -76,6 +85,7 @@ class State:
         self.data = {"lines": [], "current": "", "state": "loading model", "chunk_ms": chunk_ms,
                      "ms": "-", "behind": "-", "seg_s": "-"}
         self.version = 0
+        self.reset = threading.Event()  # set by POST /reset, consumed by the decode loop
 
     def update(self, **kw):
         with self.cond:
@@ -119,6 +129,14 @@ def serve(state: State, port: int):
             else:
                 self.send_error(404)
 
+        def do_POST(self):
+            if self.path == "/reset":
+                state.reset.set()
+                self.send_response(204)
+                self.end_headers()
+            else:
+                self.send_error(404)
+
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 
@@ -148,6 +166,7 @@ class Segment:
 
     def __init__(self, model, args, preroll: np.ndarray):
         model.reset(use_stream=True)
+        self.cap = min(MAX_SAMPLES, int(args.max_seg_s * SAMPLE_RATE))
         self.model, self.args = model, args
         self.options = DecodingOptions(
             language="ar", gran=args.chunk_ms // 20, single_frame_mel=True, without_timestamps=True,
@@ -163,7 +182,7 @@ class Segment:
         return len(self.wav) >= (self.i + 1) * self.chunk + LOOKAHEAD_SAMPLES
 
     def full(self):
-        return (self.i + 2) * self.chunk + LOOKAHEAD_SAMPLES > MAX_SAMPLES
+        return (self.i + 2) * self.chunk + LOOKAHEAD_SAMPLES > self.cap
 
     def step(self, device):
         lo = 0 if self.i == 0 else self.i * self.chunk + LOOKAHEAD_SAMPLES
@@ -180,8 +199,9 @@ class Segment:
 class CppSegment:
     """Same interface as Segment, backed by whisper.cpp (quran.stream_cpp): decoder ~10x cheaper than PyTorch."""
 
-    def __init__(self, streamer, preroll: np.ndarray):
+    def __init__(self, streamer, preroll: np.ndarray, max_seg_s: float):
         streamer.reset()
+        self.cap = int(max_seg_s * SAMPLE_RATE)
         streamer.wav = preroll.astype(np.float32).copy()
         self.s = streamer
         self.text = ""
@@ -199,16 +219,50 @@ class CppSegment:
         return self.s.i
 
     def ready(self):
-        return len(self.s.wav) >= (self.s.i + 1) * self.s.chunk + LOOKAHEAD_SAMPLES and not self.s.full()
+        return len(self.s.wav) >= (self.s.i + 1) * self.s.chunk + LOOKAHEAD_SAMPLES and not self.full()
 
     def full(self):
-        return self.s.full()
+        return self.s.full() or (self.s.i + 2) * self.s.chunk + LOOKAHEAD_SAMPLES > self.cap
 
     def step(self, device):
         s = self.s
         lo = 0 if s.i == 0 else s.i * s.chunk + LOOKAHEAD_SAMPLES
         dt, self.text = s.step(s.wav[lo:(s.i + 1) * s.chunk + LOOKAHEAD_SAMPLES])
         return dt
+
+
+def _sim(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
+def join_overlap(head: list, new: list, settled: bool, window: int = 6) -> list:
+    """head = words already said in this line, new = words of the segment that re-heard head's last --overlap-s.
+    Aligns head's last `window` words with new's first `window` (fuzzy on bare letters, monotonic, so a word cut
+    at either edge still matches its whole form) and joins at the last pair both agree on, keeping head's form of
+    that word unless it is head's last (then the fuller one): head's words after it were cut off, new's words before
+    it start mid-speech. The window keeps an earlier copy of a repeated word from matching. Without a match the overlap is probably still being
+    decoded: show head only, unless settled (new is well past the overlap), then append (a duplicate, never a loss)."""
+    if not head:
+        return list(new)
+    base = max(0, len(head) - window)
+    a_w, b_w = [skeleton(w) for w in head[base:]], [skeleton(w) for w in new[:window]]
+    # best[i][j]: (total similarity, last pair) aligning a_w[:i] with b_w[:j]
+    best = [[(0.0, None)] * (len(b_w) + 1) for _ in range(len(a_w) + 1)]
+    for i in range(1, len(a_w) + 1):
+        for j in range(1, len(b_w) + 1):
+            cand = max(best[i - 1][j], best[i][j - 1], key=lambda t: t[0])
+            sim = _sim(a_w[i - 1], b_w[j - 1])
+            if sim >= 0.6 and best[i - 1][j - 1][0] + sim > cand[0]:
+                cand = (best[i - 1][j - 1][0] + sim, (i - 1, j - 1))
+            best[i][j] = cand
+    pair = best[-1][-1][1]
+    if pair is None:
+        return head + new if settled else list(head)
+    i, j = pair
+    word = head[base + i]  # head heard it with more context ...
+    if base + i == len(head) - 1:  # ... unless it is head's last word, maybe cut off: fuller form wins
+        word = max(word, new[j], key=lambda w: (len(skeleton(w)), len(w)))
+    return head[:base + i] + [word] + new[j + 1:]
 
 
 def main():
@@ -220,6 +274,8 @@ def main():
     ap.add_argument("--chunk-ms", type=int, default=None, help="default 300 (cpp) / 600 (torch)")
     ap.add_argument("--look-back", type=int, default=8)
     ap.add_argument("--max-tokens", type=int, default=8)
+    ap.add_argument("--max-seg-s", type=float, default=8.0, help="cut speech without a pause into segments this long")
+    ap.add_argument("--overlap-s", type=float, default=3.0, help="audio each cut segment shares with the next")
     ap.add_argument("--pause-ms", type=int, default=900, help="silence that ends a segment")
     ap.add_argument("--speech-db", type=float, default=12.0, help="speech = this many dB above the noise floor")
     ap.add_argument("--port", type=int, default=8765)
@@ -236,7 +292,7 @@ def main():
     if args.engine == "cpp":
         from quran.stream_cpp import CppStreamer
         streamer = CppStreamer(args.ggml, args.chunk_ms, args.look_back, args.max_tokens, flash_attn=False)
-        new_segment = lambda preroll: CppSegment(streamer, preroll)
+        new_segment = lambda preroll: CppSegment(streamer, preroll, args.max_seg_s)
     else:
         model = fold_lora(load_trained(args.base, args.lora, dev))  # LoRA folded: ~25% faster per chunk
         new_segment = lambda preroll: Segment(model, args, preroll)
@@ -249,12 +305,19 @@ def main():
     preroll_blocks = 15  # keep 300 ms before speech starts so the first letter isn't clipped
     floor_db = -60.0
     recent: list = []
+    overlap = int(args.overlap_s * SAMPLE_RATE)
     seg, quiet, lines = None, 0, []
+    window = 6  # join window in words, re-estimated at each cut
+    head: list = []  # words of the current line from segments already cut (no pause between them)
     compute_ms = "-"
     while True:
         b = blocks.get()
         if b is None:
             break
+        if state.reset.is_set():  # drop finished lines and the segment in progress
+            state.reset.clear()
+            seg, lines, head = None, [], []
+            state.update(lines=lines, current="", seg_s="-")
         db = 20 * np.log10(np.sqrt(np.mean(b ** 2)) + 1e-9)
         floor_db = db if db < floor_db else floor_db + 0.01  # noise floor: drops at once, rises 0.5 dB/s
         speech = db > floor_db + args.speech_db
@@ -269,16 +332,26 @@ def main():
             compute_ms = int(seg.step(dev) * 1000)
         # audio still waiting: queued mic blocks + the part of the segment not decoded yet
         behind = blocks.qsize() * 0.02 + max(0.0, len(seg.wav) / SAMPLE_RATE - seg.i * args.chunk_ms / 1000)
-        if quiet >= pause_blocks or seg.full():
-            if seg.text:
-                lines.append(seg.text)
-            seg = None
+        settled = seg.i * args.chunk_ms / 1000 > args.overlap_s + 1.0
+        words = join_overlap(head, seg.text.split(), settled, window)
+        if quiet >= pause_blocks:
+            words = join_overlap(head, seg.text.split(), True, window)  # final: an unmatched tail is appended, never lost
+            if words:
+                lines.append(" ".join(words))
+            seg, head = None, []
             state.update(lines=lines, current="", ms=compute_ms, behind=f"{blocks.qsize() * 0.02:.1f}", seg_s="-")
             continue
-        state.update(lines=lines, current=seg.text, ms=compute_ms, behind=f"{behind:.1f}",
+        if seg.full():  # no pause yet: hand off to a segment that re-hears the last overlap_s
+            head = words
+            rate = len(seg.text.split()) / (len(seg.wav) / SAMPLE_RATE)  # words/s, sizes the join window
+            window = int(rate * args.overlap_s) + 3
+            seg = new_segment(seg.wav[-overlap:])
+        state.update(lines=lines, current=" ".join(words), ms=compute_ms, behind=f"{behind:.1f}",
                      seg_s=f"{len(seg.wav) / SAMPLE_RATE:.0f}")
-    if seg is not None and seg.text:
-        lines.append(seg.text)
+    if seg is not None:
+        head = join_overlap(head, seg.text.split(), True, window)
+    if head:
+        lines.append(" ".join(head))
     state.update(lines=lines, current="", state="finished (file replay)")
     print("\n".join(lines), flush=True)
     threading.Event().wait()
