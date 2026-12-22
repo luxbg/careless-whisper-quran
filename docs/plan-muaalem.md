@@ -5,7 +5,7 @@ Train on `obadx/muaalem-annotated-v3` only (TLOG explicitly out of scope for now
 
 ## Where things stand (2026-10-25)
 
-- Repo: `~/Work/careless-whisper-quran` (fork of WhisperRT/CarelessWhisper, CC BY-NC). Read `STATUS.md`,
+- Repo: `~/Work/careless-whisper-quran` (fork of WhisperRT/CarelessWhisper, CC BY-NC). Read
   `quran/README.md`, `vast/README.md` first. Commits are local only, nothing pushed.
 - Model: Whisper large-v3-turbo Quran fine-tune (`naazimsnh02/whisper-large-v3-turbo-ar-quran`) + block-causal
   encoder + LoRA r16 on q/k/v/out of all encoder and decoder attention (6.55 M params).
@@ -17,9 +17,9 @@ Train on `obadx/muaalem-annotated-v3` only (TLOG explicitly out of scope for now
 - Prepared EveryAyah data: private HF dataset `Luxbg/quran-everyayah-aligned` (40 GB tars + manifests).
 - Mac runtime: patched whisper.cpp in `whisper.cpp/` (optimized build `whisper.cpp/build-opt`, use `QS_LIB_DIR`),
   engine `quran/stream_cpp.py`, live page `quran/live_mic.py`. q5_1: ~41 ms per 300 ms chunk on M3 Pro.
-- Vast.ai: box destroyed; credit $6.14 → **needs a top-up before renting** (user's step). Scripts in `vast/`
-  (rent.py, push.sh, setup.sh, prep.sh, train.sh, eval.sh, hf_sync.sh, full.sh, after_full.sh); SSH key
-  `~/.ssh/vastai_quran`; RTX 4090 at ~$0.63/h worked well (Québec). HF login on the Mac works (user Luxbg); the box
+- Vast.ai: box destroyed; **needs a top-up before renting** (user's step). Scripts in `vast/`
+  (rent.py, push.sh, setup.sh, prep.sh, train.sh, eval.sh, hf_sync.sh, full.sh, after_full.sh);
+  RTX 4090 at ~$0.63/h worked well (Québec). HF login on the Mac works (user Luxbg); the box
   needs `hf auth login` by the user.
 
 ## Known weaknesses to target (from the evaluation)
